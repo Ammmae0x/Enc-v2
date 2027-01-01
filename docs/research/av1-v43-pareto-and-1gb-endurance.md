@@ -12,6 +12,9 @@
 - **Synthetic fixture disclosure**: `screenrec_code_60` (1080p60 scrolling code + subtle dark `10..44` gradient) is deterministically generated. All other 11 clips are CC-BY / CC-BY-SA Blender Open Movies (`hero_2d`, `coffee_run`, `caminandes`, `spring`, `charge_4k`, `tears_of_steel_1080p` + derived `tos_lowbr_holdout`).
 - **HDR10 gap**: No natural CC-BY HDR10 clip with MDCV/CLL SEI was acquired in this run; SDR VMAF/NEG/CAMBI claims must NOT be generalized to HDR10.
 
+- **Interpretation:** the six screening criteria do not include CAMBI, per-window non-regression, exact presentation timestamps, or color-tag preservation. The CAMBI feature was run without explicit full-reference mode. These are exploratory candidates, not passes under Enc-v2's strict gate (do not promote a production preset from these tables).
+- **Reproduction safety:** use an isolated throwaway checkout/container with no production bot credentials or database configuration; the lab harnesses require `ENCV2_LAB_ONLY=1` and dedicated disposable MongoDB endpoints. Never run the MongoDB `failCommand` probe against a shared or production server. The AV1 benchmark requires the external clip manifest and lossless reference fixtures, which are not bundled.
+
 ## 2. SVT-AV1 v4.3.0 Equal-Geometry Pareto Summary (720p vs x265 fast CRF 26)
 
 ![SVT-AV1 v4.3.0 Pareto vs x265 fast CRF 26](av1-v43-pareto.svg)
@@ -61,7 +64,7 @@
 
 - **Key breakthrough — Drop `hqdn3d=1.2:1.2:4:4` for SVT-AV1**: On `hero_2d_tune`, removing `hqdn3d` gained **+0.56 VMAF, +0.62 NEG, +0.71 dB XPSNR** at CRF 30 (`+1.7%` bitrate) and **+0.58 VMAF, +0.56 NEG, +0.45 dB XPSNR** at CRF 36 (`+0.7%` bitrate).
 - **Key breakthrough — `enable-qm=1:qm-min=2:qm-max=15:chroma-qm-min=8:enable-tf=2`**: On `tos_lowbr_holdout` (550k recompressed H.264), plain `nodn` CRF 36 suffered a `min`-frame dip (`78.13` vs x265 `78.14`), whereas `qmtf_nodn` CRF 38 **saved -17.5% bitrate AND raised `min` to `86.67` (+8.53 vs x265!)**.
-- **`lp=2` vs `lp=1`**: Bit-identical output (`1187.9k`, `VMAF=96.31`, `NEG=94.56`, `SSIM=0.9966`) on `hero_2d_tune`, **`2.23x` faster** on 4 vCPU (`13.0s` vs `29.1s`) and **`1.40x` faster** inside 2 vCPU cgroup (`75.6s` vs `141.6s` normalized); peak RSS increased `+77..79 MiB` (still `~425 MiB` headroom in 1 GB cgroup).
+- **`lp=2` vs `lp=1`**: Matching rounded bitrate and metrics (`1187.9k`, `VMAF=96.31`, `NEG=94.56`, `SSIM=0.9966`); no bitstream hash witness on `hero_2d_tune`, **`2.23x` faster** on 4 vCPU (`13.0s` vs `29.1s`) and a `1.40x` higher normalized realtime rate inside 2 vCPU cgroup (`75.6s` for 15s vs `141.6s` for 20s; different segment lengths, not a matched speed comparison); peak RSS increased `+77..79 MiB` (still `~425 MiB` headroom in 1 GB cgroup).
 - **Rejected candidates**:
   - **`tune=5` (VMAF tune)**: Textbook VMAF gaming — inflated `VMAF=99.30 (+2.99)` while `NEG=94.86 (+0.30 only)` and `XPSNR=40.90 (-0.17 dB)` at `+8.5%` bitrate.
   - **`tune=4` (MS-SSIM)**: Bloated `+32.5%` bitrate (`1,574.1k`) for `-0.04 VMAF`.
@@ -76,8 +79,9 @@
 ![Full-Stack 1 GB cgroup v2 Peak Memory](cgroup-1gb-peak-memory.svg)
 
 - **Hard limits**: `memory.max=999997440`, `memory.swap.max=0`, `cpu.max=200000 100000`, `cgroup_psi_exists=False` (no PSI on host kernel).
-- **Result**: `908` HTTP 200 / `0` errors, `231` SSE events, **`oom=0`**, **`oom_kill=0`**, constant `fd_count=19`, `0` leaked FFmpeg PIDs.
-- **Speed caution**: On 2 vCPU, `x265 fast` encoded 45s in `119.0s` (`0.378x` realtime); SVT-AV1 P4 `lp=1` encoded 20s in `141.6s` (`0.141x` realtime, `2.68x` slower); `lp=2` encoded 15s in `75.6s` (`0.198x` realtime, `1.91x` slower). A 2–3 hour movie takes ~10–15 hours at P4 `lp=2` — keep production default `libx265` until owner approves wall-time vs compression tradeoff and longer continuous multi-hour runs complete.
+- **Scope:** Phases A–F checkpointed successfully; Phase G's governor probe did not complete (`ImportError: host_resources`). The eight measured short phases establish bounded results only, not whole-film endurance or successful governor admission. The repaired harness records a Phase G probe failure rather than calling it a pass; it has not been rerun.
+- **Result (A–F checkpoints)**: `908` HTTP 200 / `0` errors, `231` SSE events, **`oom=0`**, **`oom_kill=0`**, constant `fd_count=19`, `0` leaked FFmpeg PIDs.
+- **Speed caution**: On 2 vCPU, `x265 fast` encoded 45s in `119.0s` (`0.378x` realtime); SVT-AV1 P4 `lp=1` encoded 20s in `141.6s` (`0.141x` realtime, `2.68x` slower); `lp=2` encoded 15s in `75.6s` (`0.198x` realtime, approximately `1.91x` slower on the unmatched short samples). A linear projection would be ~10–15 hours for a 2–3 hour movie at P4 `lp=2`, not a measured full-length encode — keep production default `libx265` until owner approves wall-time vs compression tradeoff and longer continuous multi-hour runs complete.
 
 ## 5. Real MongoDB 7.0.50 + SQLite WAL 12,050-Job Soak & Failure Injection
 

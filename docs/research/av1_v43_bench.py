@@ -10,7 +10,7 @@ Metrics per (clip, candidate):
   - file bytes & video-packet bytes, bitrate kbps, size delta % vs x265 ref
   - VMAF v0.6.1 mean / p05 / min / worst-1s-window (n_subsample=1)
   - VMAF NEG (vmaf_v0.6.1neg) mean / min (if bundled)
-  - Full-reference CAMBI mean / max (banding risk)
+  - CAMBI mean / max (no full-reference mode requested; banding risk)
   - SSIM (all), PSNR Y/U/V/avg, XPSNR Y/U/V
   - Geometry, frame count, sorted PTS monotonicity & cadence, pix_fmt, color tags
   - Full decode verification (`ffmpeg -v error -i out -f null -`)

@@ -18,11 +18,17 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
-os.environ.setdefault("APP_ID", "123")
-os.environ.setdefault("API_HASH", "endurance_hash")
-os.environ.setdefault("BOT_TOKEN", "123:endurance_token")
-os.environ.setdefault("OWNER", "101")
+def _require_disposable_lab(mongo_uri: str) -> None:
+    """Refuse real deployments and any MongoDB target other than the dedicated lab endpoints."""
+    if os.environ.get("ENCV2_LAB_ONLY") != "1":
+        raise RuntimeError("Set ENCV2_LAB_ONLY=1 only in a disposable isolated lab.")
+    if os.environ.get("DATABASE_URL") or any(key.startswith("RAILWAY_") for key in os.environ):
+        raise RuntimeError("Production database or Railway environment is not supported by this harness.")
+    if mongo_uri not in {"mongodb://127.0.0.1:27019", "mongodb://encv2-mongo-test:27017"}:
+        raise RuntimeError("Only the dedicated disposable lab MongoDB endpoint is permitted.")
+    os.environ.update(APP_ID="123", API_HASH="end_hash", BOT_TOKEN="123:end_token", OWNER="101")
 
 FFMPEG = "/usr/local/bin/ffmpeg"
 MEDIA = pathlib.Path("/media/tears_of_steel_1080p.webm")
@@ -193,6 +199,8 @@ async def _run_phase(name: str, cmd: list[str] | None, dur_s: float, *, cancel_a
 
 
 async def main():
+    mongo_uri = os.environ.get("TEST_MONGO_URI", "mongodb://encv2-mongo-test:27017")
+    _require_disposable_lab(mongo_uri)
     sys.path.insert(0, "/app")
     from aiohttp import ClientSession, ClientTimeout
     from aiohttp.test_utils import TestServer
@@ -202,8 +210,7 @@ async def main():
     from bot.web import server
 
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="encv2_endurance_"))
-    mongo_uri = os.environ.get("TEST_MONGO_URI", "mongodb://encv2-mongo-test:27017")
-    db_name = f"encv2_endurance_{int(time.time())}"
+    db_name = f"encv2_endurance_{uuid.uuid4().hex}"
     mc = MongoClient(mongo_uri, serverSelectionTimeoutMS=5000, directConnection=True)
     db = mc[db_name]
 
@@ -375,9 +382,10 @@ async def main():
         out_av1_lp2.unlink(missing_ok=True)
 
         # Phase G: Verify encode_ram_governor no-PSI behavior truthfully
-        from bot.utils import encode_ram_governor, host_resources
-        snap_mem = host_resources.read_memory_snapshot() if hasattr(host_resources, "read_memory_snapshot") else None
         try:
+            from bot.utils import encode_ram_governor, host_resources
+
+            snap_mem = host_resources.read_memory_snapshot() if hasattr(host_resources, "read_memory_snapshot") else None
             gov_plan = encode_ram_governor.plan_launch(
                 snap_mem, 2, "libsvtav1", 1920, 800, "yuv420p10le", 10,
                 out_width=1728, out_height=720, out_pix_fmt="yuv420p10le", encoder_preset="4",

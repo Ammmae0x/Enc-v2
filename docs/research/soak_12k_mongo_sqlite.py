@@ -19,13 +19,19 @@ import statistics
 import sys
 import tempfile
 import time
+import uuid
 import tracemalloc
 from types import SimpleNamespace
 
-os.environ.setdefault("APP_ID", "123")
-os.environ.setdefault("API_HASH", "soak_hash")
-os.environ.setdefault("BOT_TOKEN", "123:soak_token")
-os.environ.setdefault("OWNER", "101")
+def _require_disposable_lab(mongo_uri: str) -> None:
+    """Refuse real deployments and any MongoDB target other than the dedicated lab endpoints."""
+    if os.environ.get("ENCV2_LAB_ONLY") != "1":
+        raise RuntimeError("Set ENCV2_LAB_ONLY=1 only in a disposable isolated lab.")
+    if os.environ.get("DATABASE_URL") or any(key.startswith("RAILWAY_") for key in os.environ):
+        raise RuntimeError("Production database or Railway environment is not supported by this harness.")
+    if mongo_uri not in {"mongodb://127.0.0.1:27019", "mongodb://encv2-mongo-test:27017"}:
+        raise RuntimeError("Only the dedicated disposable lab MongoDB endpoint is permitted.")
+    os.environ.update(APP_ID="123", API_HASH="soak_hash", BOT_TOKEN="123:soak_token", OWNER="101")
 
 
 def _fd_count() -> int:
@@ -48,6 +54,7 @@ def _pct(vals: list[float], p: float) -> float:
 
 
 async def run_soak(repo_root: pathlib.Path, total_jobs: int, mongo_uri: str, out_path: pathlib.Path):
+    _require_disposable_lab(mongo_uri)
     sys.path.insert(0, str(repo_root))
     import bot
     import bot.startup.before as before
@@ -62,12 +69,12 @@ async def run_soak(repo_root: pathlib.Path, total_jobs: int, mongo_uri: str, out
     from bot.workers.uploaders import receipts
 
     tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="encv2_soak_12k_"))
-    db_name = f"encv2_soak_{int(time.time())}"
+    db_name = f"encv2_soak_{uuid.uuid4().hex}"
     client = MongoClient(mongo_uri, serverSelectionTimeoutMS=5000, directConnection=True)
     db = client[db_name]
     results: dict = {
         "repo": str(repo_root),
-        "mongo_uri": mongo_uri,
+        "mongo_target": "dedicated disposable lab",
         "mongo_version": client.server_info().get("version"),
         "db_name": db_name,
         "total_seed_jobs": total_jobs,

@@ -37,11 +37,12 @@ _MAX_EXTRACTOR_BODY_BYTES = 4 * 1024 * 1024
 
 
 class _BoundedResponseReader:
-    """Wrap a yt-dlp HTTP response handle so .read() cannot buffer more than limit bytes."""
+    """Wrap a yt-dlp HTTP response handle so cumulative .read() calls cannot exceed limit bytes."""
 
     def __init__(self, inner: Any, limit: int = _MAX_EXTRACTOR_BODY_BYTES) -> None:
         self._inner = inner
         self._limit = int(limit)
+        self._bytes_read = 0
 
     def read(self, amt: int | None = None) -> bytes:
         hdrs = getattr(self._inner, "headers", None)
@@ -53,20 +54,35 @@ class _BoundedResponseReader:
                     f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
                     expected=True,
                 )
-        cap = self._limit if amt is None or amt < 0 else min(int(amt), self._limit)
-        buf = bytearray()
-        while len(buf) <= cap:
-            chunk = self._inner.read(min(65536, cap + 1 - len(buf)))
-            if not chunk:
-                break
-            buf.extend(chunk)
-        if len(buf) > self._limit:
+        remaining = self._limit - self._bytes_read
+        if remaining < 0:
             self._close_inner()
             raise ExtractorError(
                 f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
                 expected=True,
             )
-        return bytes(buf[:cap]) if amt is not None and amt >= 0 else bytes(buf)
+        # A finite read must not consume a lookahead byte and discard it.
+        # Probe past the limit only when the requested read would cross it.
+        if amt == 0:
+            return b""
+        target = remaining + 1 if amt is None or amt < 0 else min(int(amt), remaining + 1)
+        buf = bytearray()
+        while len(buf) < target:
+            want = min(65536, target - len(buf))
+            if want <= 0:
+                break
+            chunk = self._inner.read(want)
+            if not chunk:
+                break
+            buf.extend(chunk)
+        self._bytes_read += len(buf)
+        if self._bytes_read > self._limit:
+            self._close_inner()
+            raise ExtractorError(
+                f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
+                expected=True,
+            )
+        return bytes(buf)
 
     def _close_inner(self) -> None:
         close_fn = getattr(self._inner, "close", None)
@@ -615,7 +631,10 @@ class GofileIE(_BoundedResponseMixin, InfoExtractor):
                 )
             except ExtractorError as exc:
                 msg = str(exc)
-                if allow_refresh and attempt == 0 and any(k in msg for k in ("401", "403", "notPremium")):
+                is_auth_refresh = bool(
+                    re.search(r"(?i)\b(?:http|status|error)\s*(?:code\s*)?(?:401|403)\b|error-notpremium|notpremium", msg)
+                )
+                if allow_refresh and attempt == 0 and is_auth_refresh:
                     token = self._get_guest_token(ua, force_refresh=True)
                     salt = self._get_wt_salt(ua, force_refresh=True)
                     continue
@@ -655,11 +674,22 @@ class GofileIE(_BoundedResponseMixin, InfoExtractor):
         *,
         depth: int = 0,
         out: list[dict[str, Any]] | None = None,
+        visited: set[str] | None = None,
+        requests_used: list[int] | None = None,
     ) -> list[dict[str, Any]]:
         if out is None:
             out = []
+        if visited is None:
+            visited = set()
+        if requests_used is None:
+            requests_used = [0]
         if len(out) >= _GOFILE_MAX_ITEMS:
             return out
+        node_id = str(node.get("id") or "").strip()
+        if node_id:
+            if node_id in visited:
+                return out
+            visited.add(node_id)
         if node.get("canAccess") is False:
             raise ExtractorError("Gofile link is password-protected or inaccessible", expected=True)
         ntype = str(node.get("type") or "").lower()
@@ -682,13 +712,23 @@ class GofileIE(_BoundedResponseMixin, InfoExtractor):
                 continue
             ctype = str(child.get("type") or "").lower()
             if ctype == "file":
-                self._collect_videos(root_code, child, ua, depth=depth + 1, out=out)
+                self._collect_videos(
+                    root_code, child, ua, depth=depth + 1, out=out, visited=visited, requests_used=requests_used
+                )
             elif ctype == "folder" and depth + 1 < _GOFILE_MAX_DEPTH:
+                child_id = str(child.get("id") or "").strip()
+                if child_id and child_id in visited:
+                    continue
                 if child.get("children"):
-                    self._collect_videos(root_code, child, ua, depth=depth + 1, out=out)
-                elif child.get("id"):
-                    sub_data, _ = self._fetch_content(str(child["id"]), ua)
-                    self._collect_videos(root_code, sub_data, ua, depth=depth + 1, out=out)
+                    self._collect_videos(
+                        root_code, child, ua, depth=depth + 1, out=out, visited=visited, requests_used=requests_used
+                    )
+                elif child_id and requests_used[0] < 64:
+                    requests_used[0] += 1
+                    sub_data, _ = self._fetch_content(child_id, ua)
+                    self._collect_videos(
+                        root_code, sub_data, ua, depth=depth + 1, out=out, visited=visited, requests_used=requests_used
+                    )
         return out
 
     def _file_info_dict(
@@ -883,7 +923,7 @@ class FilesterIE(_BoundedResponseMixin, InfoExtractor):
             raise ExtractorError("Filester link does not contain a video file", expected=True)
 
         server = str(token_data.get("server") or "").strip().rstrip("/")
-        if not server.startswith(("https://", "http://")):
+        if not server.startswith("https://"):
             server = _FILES_CDN_FALLBACKS[0]
         file_id = urllib.parse.quote(str(token_data["file"]).lstrip("/"), safe="/-._")
         token_q = urllib.parse.quote(str(token_data["token"]), safe="")
@@ -918,8 +958,13 @@ class BunkrAlbumIE(_BoundedResponseMixin, InfoExtractor):
     def _download_album_page(self, url, slug, *, note, headers):
         response = self._request_webpage(url, slug, note=note, headers=headers)
         limit = 4 * 1024 * 1024
-        chunks = bytearray()
         try:
+            hdrs = getattr(response, "headers", None)
+            if hdrs is not None and hasattr(hdrs, "get"):
+                cl_raw = str(hdrs.get("Content-Length") or hdrs.get("content-length") or "").strip()
+                if cl_raw.isdigit() and int(cl_raw) > limit:
+                    raise ExtractorError("Bunkr album page exceeded the 4 MiB limit", expected=True)
+            chunks = bytearray()
             while len(chunks) <= limit:
                 chunk = response.read(min(65536, limit + 1 - len(chunks)))
                 if not chunk:
@@ -1002,6 +1047,9 @@ class BunkrIE(_BoundedResponseMixin, InfoExtractor):
         path = urllib.parse.unquote(parsed.path or "")
         if not path:
             raise ExtractorError("Bunkr CDN path is empty", expected=True)
+        sign_parsed = urllib.parse.urlsplit(sign_url)
+        if sign_parsed.scheme.lower() != "https":
+            raise ExtractorError("Bunkr sign endpoint must use HTTPS", expected=True)
         req_url = _append_query_params(sign_url, {"path": path})
         signed = self._download_json(
             req_url,
@@ -1039,7 +1087,7 @@ class BunkrIE(_BoundedResponseMixin, InfoExtractor):
         if resp.get("encrypted") and resp.get("timestamp") is not None:
             try:
                 return decrypt_bunkr_vs_url(raw_url, resp["timestamp"])
-            except (ValueError, UnicodeDecodeError):
+            except (TypeError, ValueError, UnicodeDecodeError):
                 return None
         return raw_url
 
@@ -1064,20 +1112,20 @@ class BunkrIE(_BoundedResponseMixin, InfoExtractor):
         )
         title = re.sub(r"\s*\|\s*Bunkr.*$", "", html.unescape(str(raw_title or slug))).strip() or slug
 
-        m_cdn = re.search(r'var\s+jsCDN\s*=\s*"([^"]+)"', page_html)
-        m_sign = re.search(r'var\s+signUrl\s*=\s*"([^"]+)"', page_html)
-        m_type = re.search(r'var\s+jsType\s*=\s*"([^"]+)"', page_html)
+        m_cdn = re.search(r'(?:var|let|const)\s+jsCDN\s*=\s*(["\'])([^"\']+)\1', page_html)
+        m_sign = re.search(r'(?:var|let|const)\s+signUrl\s*=\s*(["\'])([^"\']+)\1', page_html)
+        m_type = re.search(r'(?:var|let|const)\s+jsType\s*=\s*(["\'])([^"\']+)\1', page_html)
         m_fid = re.search(r'data-file-id=["\'](\d+)["\']', page_html)
-        m_cover = re.search(r'var\s+videoCoverUrl\s*=\s*"([^"]+)"', page_html)
+        m_cover = re.search(r'(?:var|let|const)\s+videoCoverUrl\s*=\s*(["\'])([^"\']+)\1', page_html)
         m_dl_href = re.search(
             r'href=["\'](https?://dl\.[^"\']+/file/\d+)["\']',
             page_html,
             re.IGNORECASE,
         )
 
-        js_cdn = _unescape_js_string(m_cdn.group(1)) if m_cdn else ""
-        sign_url = _unescape_js_string(m_sign.group(1)) if m_sign else ""
-        js_type = _unescape_js_string(m_type.group(1)) if m_type else ""
+        js_cdn = _unescape_js_string(m_cdn.group(2)) if m_cdn else ""
+        sign_url = _unescape_js_string(m_sign.group(2)) if m_sign else ""
+        js_type = _unescape_js_string(m_type.group(2)) if m_type else ""
         file_id = m_fid.group(1) if m_fid else ""
 
         if not _is_video_file(title, js_type) and not _is_video_file(js_cdn, js_type):

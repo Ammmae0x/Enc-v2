@@ -226,6 +226,12 @@ async def queue_action(action, data):
         # Keep the same state locks; save2db still captures the full durable
         # snapshot, but the rollback needs only this row.
         if action == "preset":
+            from bot.workers.uploaders.receipts import has_receipt_state
+
+            if has_receipt_state(facade._bot.queue_meta.get(key)):
+                raise facade.APIError(
+                    "Cannot change preset while delivery receipts exist", 409
+                )
             await facade._set_queue_preset_locked(key, resolved_preset)
             return None
 

@@ -5,7 +5,7 @@
 :root[data-theme="dusk"]{color-scheme:dark;--bg:#161019;--bg-elev:#201823;--surface:#2b2230;--surface-2:#382d3d;--surface-hover:#49374b;--border:#4c3d50;--border-strong:#745e79;--ink:#fff4f7;--ink-2:#ecd5e5;--muted:#c6b1c7;--accent:#f5ba92;--accent-dim:rgba(245,186,146,.14);--accent-ink:#362016;--success:#9ae6b6;--success-dim:rgba(154,230,182,.12);--warn:#f1ca7d;--warn-dim:rgba(241,202,125,.13);--crit:#ff9cae;--crit-dim:rgba(255,156,174,.13);--info:#a5d4ff;--info-dim:rgba(165,212,255,.12);--shadow:0 12px 32px rgba(0,0,0,.34)}
 *,*::before,*::after{box-sizing:border-box}
 html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);min-height:100%}
-body{overflow-x:hidden}
+body{overflow-x:clip}
 .num,.mono{font-variant-numeric:tabular-nums}
 .mono{font-family:var(--mono);font-size:12.5px}
 [hidden]{display:none!important}

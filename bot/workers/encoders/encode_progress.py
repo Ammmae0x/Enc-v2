@@ -321,7 +321,7 @@ _FPS_RE = re.compile(r"fps=\s*([\d\.]+)")
 _TIME_RE = re.compile(r"\btime=\s*(\S+)")
 _SPEED_RE = re.compile(r"speed=\s*([^\s]+)")
 _BITRATE_RE = re.compile(r"bitrate=\s*([^\s]+)")
-_SIZE_RE = re.compile(r"\bL?size=\s*(\d{1,16})\s*kB\b")
+_SIZE_RE = re.compile(r"\bL?size=\s*(\d{1,16})\s*(?:kB|KiB)\b")
 
 
 class StderrProgressParser:

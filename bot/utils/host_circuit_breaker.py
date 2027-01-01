@@ -251,15 +251,21 @@ class HostCircuitBreaker:
 
     def _evict_oldest_idle_locked(self) -> None:
         for candidate, state in tuple(self.hosts.items()):
-            if (
-                len(self.hosts) <= 256
-                or (state.foreground_in_flight == 0 and state.prefetch_in_flight == 0 and not state.probing)
-            ):
-                if len(self.hosts) > 256:
-                    self.hosts.pop(candidate, None)
+            if len(self.hosts) <= 256:
                 break
-        while len(self.hosts) > 256:
-            self.hosts.popitem(last=False)
+            if (
+                state.foreground_in_flight == 0
+                and state.prefetch_in_flight == 0
+                and not state.probing
+            ):
+                self.hosts.pop(candidate, None)
+        # Only fall back to evicting non-in-flight entries; never drop active slots unless all entries are pinned.
+        if len(self.hosts) > 256:
+            for candidate, state in tuple(self.hosts.items()):
+                if len(self.hosts) <= 256:
+                    break
+                if state.foreground_in_flight == 0 and state.prefetch_in_flight == 0:
+                    self.hosts.pop(candidate, None)
 
     def record(self, host, reason="", retry_after=0):
         norm = normalize_host(host)
@@ -302,6 +308,11 @@ class HostCircuitBreaker:
                 return
             row.outcomes.append(bool(reason))
             if not reason:
+                if row.trips > 0 and now >= row.until and not row.probing:
+                    row.trips = 0
+                    row.until = 0.0
+                    row.reason = ""
+                    row.outcomes.clear()
                 if row.recovery_remaining > 0:
                     row.recovery_remaining -= 1
                     if row.recovery_remaining <= 0:
@@ -323,6 +334,7 @@ class HostCircuitBreaker:
                 or (n >= 3 and all(list(row.outcomes)[-3:]))
                 or (n >= 6 and failed * 2 >= n)
             ):
+                prev_trips = row.trips
                 row.trips = min(5, row.trips + 1)
                 row.probing = False
                 row.probe_until = 0.0
@@ -330,8 +342,13 @@ class HostCircuitBreaker:
                 row.pace_interval_s = 0.0
                 row.next_admit_at = 0.0
                 row.max_concurrency_override = None
-                backoff_s = min(600.0, float(60 * 2 ** (row.trips - 1)))
-                row.until = max(row.until, now + max(ra_s, backoff_s))
+                if ra_s > 0.0 and prev_trips == 0 and reason in ("429", "5xx"):
+                    # Honor a server's explicit short Retry-After on the first trip instead of forcing 60s.
+                    cooldown_s = max(1.0, ra_s)
+                else:
+                    backoff_s = min(600.0, float(60 * 2 ** (row.trips - 1)))
+                    cooldown_s = max(ra_s, backoff_s)
+                row.until = max(row.until, now + cooldown_s)
 
     def cooldown(self, host) -> float:
         """Remaining open-circuit time without consuming a half-open probe."""
@@ -513,16 +530,23 @@ def _failure(exc):
             "cloudflare",
             "bunnyshield",
             "shield-challenge",
+            "forbidden",
+        )
+    ):
+        return "403"
+    if any(
+        x in message
+        for x in (
             "paywall",
             "login required",
             "sign in",
             "log in to",
             "drm",
             "private video",
-            "forbidden",
         )
     ):
-        return "403"
+        # Per-item access restrictions must not open the circuit breaker for the entire public host.
+        return None
     if "unauthorized" in message:
         return "401"
     for pattern, code in _HTTP_STATUS_RE_MAP:
@@ -580,12 +604,15 @@ async def with_mirrors(url, operation, *, registry=breaker, prefetch: bool = Fal
             result = await operation(candidate)
         except asyncio.CancelledError:
             recorded = True
-            registry.record(host, None)
+            if acquired_probe or not has_slots:
+                registry.record(host, None)
             raise
         except Exception as exc:
             recorded = True
             reason = _failure(exc)
-            delay = parse_retry_after(getattr(exc, "headers", None))
+            resp_obj = getattr(exc, "response", None)
+            exc_headers = getattr(exc, "headers", None) or getattr(resp_obj, "headers", None)
+            delay = parse_retry_after(exc_headers)
             registry.record(host, reason, delay)
             still_closed = (not registry.is_open(host)) if has_is_open else registry.admit(host)
             if reason in (None, "401", "403") or still_closed:

@@ -40,13 +40,30 @@ function av1FallbackLabel(trial, codec) {
  const reason = typeof trial.reason === "string" && Object.hasOwn(reasons, trial.reason) ? reasons[trial.reason] : "source not qualified";
  return "HEVC fallback · " + reason;
 }
+function measuredProgress(value) {
+ if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
+ const pct = Number(value);
+ return Number.isFinite(pct) && pct >= 0 && pct <= 100 ? pct : null;
+}
+function activeJobSizeLabel(job) {
+ // A missing/zero prediction is not a zero-byte encoded file.
+ const mediaSize = value => {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
+  const size = Number(value);
+  if (!Number.isFinite(size) || size <= 0) return null;
+  return size < 0.05 ? "<0.1 MiB" : fmtNum(size, " MiB", 1);
+ };
+ const inputSize = mediaSize(job.input_mb), estimatedSize = mediaSize(job.est_output_mb);
+ return inputSize || estimatedSize ? [inputSize && inputSize + " input",
+  estimatedSize ? estimatedSize + " estimated output" : "Output estimate unavailable"].filter(Boolean).join(" · ") : null;
+}
 function liveCard(job, previous = null) {
  const card = el("section", "card live-job spacer-bot");
  const head = el("div", "card-label");
- const knownProgress = job.progress_pct != null && Number.isFinite(Number(job.progress_pct));
+ const pct = measuredProgress(job.progress_pct), knownProgress = pct !== null;
  const waiting = !knownProgress && job.transfer_state === "waiting";
  const stale = !knownProgress && job.transfer_state === "stale";
- const pctLabel = el("span", job.is_paused || stale ? "pill warn" : waiting ? "pill info" : "pill ok", job.is_paused ? "Paused" : knownProgress ? (job.progress_estimated ? "≈" : "") + fmtNum(job.progress_pct, "%", 1) : stale ? "No recent update" : waiting ? "Waiting" : "Active");
+ const pctLabel = el("span", job.is_paused || stale ? "pill warn" : waiting ? "pill info" : "pill ok", job.is_paused ? "Paused" : knownProgress ? (job.progress_estimated ? "≈" : "") + fmtNum(pct, "%", 1) : stale ? "No recent update" : waiting ? "Waiting" : "Active");
  head.append(el("span", "", "Active Job · " + titleCase(job.stage)), pctLabel);
  const metrics = el("div", "cell-sub");
  if (job.category === "nsfw") metrics.append(el("span", "pill crit", "🔞 NSFW"));
@@ -107,9 +124,9 @@ function liveCard(job, previous = null) {
   }
  }
  if (knownProgress) {
-  const bar = svgBar(job.progress_pct, !job.is_paused);
+  const bar = svgBar(pct, !job.is_paused);
   card.append(bar);
-  paintConfirmedProgress("overview:active", progressIdentity(job), knownProgress ? job.progress_pct : null, !job.is_paused,
+  paintConfirmedProgress("overview:active", progressIdentity(job), pct, !job.is_paused,
    bar, job.is_paused ? [] : [pctLabel], null, Boolean(job.progress_estimated));
  } else {
   stopProgressMotion("overview:active");
@@ -125,7 +142,8 @@ function liveCard(job, previous = null) {
   }
  }
  card.append(metrics);
- if (job.input_mb) card.append(el("div", "kpi-meta", fmtNum(job.input_mb, " MiB input", 1) + " → " + fmtNum(job.est_output_mb, " MiB estimated", 1)));
+ const sizeLabel = activeJobSizeLabel(job);
+ if (sizeLabel) card.append(el("div", "kpi-meta", sizeLabel));
  if (previous) {
   // Preserve the existing action panel and its focus/busy state; only
   // replace the changing telemetry nodes before it.
@@ -352,8 +370,7 @@ function renderPipelineStage(kind, number, label, stage) {
  const isDownload = kind === "download";
  const isUpload = kind === "upload";
  const isPrefetch = isDownload && stage?.transfer_kind === "prefetch";
- const pct = stage?.progress;
- const knownProgress = pct != null && Number.isFinite(Number(pct));
+ const pct = measuredProgress(stage?.progress), knownProgress = pct !== null;
  const waiting = !knownProgress && stage?.transfer_state === "waiting";
  const stale = !knownProgress && stage?.transfer_state === "stale";
  const paused = Boolean(stage?.is_paused);
@@ -427,4 +444,4 @@ function renderPipelineStage(kind, number, label, stage) {
  return card;
 }
 
-export { nsfwScanLabel, liveCard, renderOverview, updatePreflightIdle, renderPreflightStatus, renderTodayOutput, renderPipelineStage };
+export { nsfwScanLabel, liveCard, renderOverview, updatePreflightIdle, renderPreflightStatus, renderTodayOutput, renderPipelineStage, measuredProgress, activeJobSizeLabel };

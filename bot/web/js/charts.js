@@ -69,7 +69,7 @@ const paintConfirmedProgress = (slot, identity, pct, active, bar, labels = [], r
  if (motion && target === old.target && old.frame != null) {
   // SSE may rebuild Overview while a previous tween is still running.
   // Transfer the existing animation to the replacement elements.
-  old.fill = fill; old.labels = labels; old.bar = bar;
+  old.fill = fill; old.labels = labels; old.bar = bar; old.estimated = estimated;
   paint(old, old.shown);
   return;
  }

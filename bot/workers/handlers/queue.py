@@ -593,6 +593,11 @@ async def edit_queue(event, args, client):
                 cust_fil = f = None
             if flag.v and flag.v.casefold() in ("none", "disable", "off"):
                 cust_v = v = None
+            if flag.u and flag.u != uri:
+                from bot.workers.uploaders.receipts import has_receipt_state
+
+                if has_receipt_state((_bot.queue_meta or {}).get(key)):
+                    return await event.reply("`Cannot change source URL while delivery receipts exist.`")
             before = QueueSnapshot()
             uri = flag.u or uri
             queue.update(

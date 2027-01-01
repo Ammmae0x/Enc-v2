@@ -469,6 +469,26 @@ def source_access_status() -> dict[str, Any]:
     }
 
 
+_FORBIDDEN_EXTRA_HEADERS = frozenset(
+    {
+        "host",
+        "cookie",
+        "cookie2",
+        "authorization",
+        "proxy-authorization",
+        "proxy-connection",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "upgrade",
+        "keep-alive",
+        "te",
+        "trailer",
+        "ytdl-socks-proxy",
+    }
+)
+
+
 def _resolve_cookies_and_headers(*, authorized_mode: bool = False) -> tuple[str | None, dict[str, str]]:
     if authorized_mode:
         # Never read global cookie files or ambient headers in source-authorized mode.
@@ -497,7 +517,15 @@ def _resolve_cookies_and_headers(*, authorized_mode: bool = False) -> tuple[str 
             if isinstance(parsed, dict):
                 for k, v in parsed.items():
                     ks, vs = str(k).strip(), str(v).strip()
-                    if ks and "\r" not in ks and "\n" not in ks and "\r" not in vs and "\n" not in vs:
+                    if (
+                        ks
+                        and ":" not in ks
+                        and ks.lower() not in _FORBIDDEN_EXTRA_HEADERS
+                        and "\r" not in ks
+                        and "\n" not in ks
+                        and "\r" not in vs
+                        and "\n" not in vs
+                    ):
                         headers[ks] = vs
         except (TypeError, ValueError):
             pass
@@ -881,7 +909,7 @@ async def extract_collection(
     max_items = int(max_items)
 
     if timeout is None:
-        timeout = max(120.0, min(7200.0, 120.0 + max_items * 0.12))
+        timeout = max(120.0, min(600.0, 120.0 + max_items * 0.12))
 
     if start is not None:
         if isinstance(start, bool) or int(start) < 1:
@@ -997,11 +1025,7 @@ async def extract_collection(
                 )
                 if auth_mode:
                     raise RuntimeError(classified["category"])
-                msg = (
-                    classified["summary"] if classified["category"] != "failed"
-                    else "yt-dlp failed to fetch media metadata for this URL."
-                )
-                raise RuntimeError(msg)
+                raise _public_worker_error(classified, error_box)
             item_batches.extend(result_box.get("items") or ())
             items = _sanitize_extracted_items(item_batches)
             if not items:
@@ -1086,6 +1110,7 @@ async def _merge_streams(
     *,
     reserve: int,
     cancelled: Callable[[], bool] = lambda: False,
+    auth_mode: bool = False,
 ) -> Path:
     """Losslessly mux separate video+audio files in the parent process under disk & cancel guards."""
     stream_entries: list[tuple[Path, dict[str, Any]]] = []
@@ -1128,13 +1153,14 @@ async def _merge_streams(
                     continue
         if proc.returncode:
             stderr_tail = ""
-            try:
-                raw_tail = await asyncio.wait_for(stderr_task, timeout=1.0)
-                stderr_tail = " ".join(
-                    raw_tail.decode("utf-8", errors="replace").split()
-                )[-240:].strip()
-            except (TimeoutError, asyncio.CancelledError, OSError):
-                stderr_tail = ""
+            if not auth_mode:
+                try:
+                    raw_tail = await asyncio.wait_for(stderr_task, timeout=1.0)
+                    stderr_tail = " ".join(
+                        raw_tail.decode("utf-8", errors="replace").split()
+                    )[-240:].strip()
+                except (TimeoutError, asyncio.CancelledError, OSError):
+                    stderr_tail = ""
             if stderr_tail:
                 raise RuntimeError(
                     f"Failed to merge downloaded video and audio streams: {stderr_tail}"
@@ -1189,7 +1215,7 @@ def _is_retryable_token_error(error_box: dict[str, Any]) -> bool:
         )
     ):
         return False
-    return any(tok in detail for tok in ("http error 403", "http error 410", "403 forbidden", "410 gone", "token expired", "signature expired"))
+    return any(tok in detail for tok in ("http error 403", "403 forbidden", "token expired", "signature expired"))
 
 
 _MIN_FIRST_BYTE_STALL_TIMEOUT_S = 60.0
@@ -1399,7 +1425,7 @@ async def download(
                 files = list(result_box.get("files") or ())
                 if len(files) >= 2:
                     source = await _merge_streams(
-                        files, folder_path, reserve=reserve, cancelled=cancelled
+                        files, folder_path, reserve=reserve, cancelled=cancelled, auth_mode=auth_mode
                     )
                 elif len(files) == 1:
                     source = _safe_child_path(folder_path, str(files[0].get("path") or ""))

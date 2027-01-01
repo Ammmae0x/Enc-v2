@@ -86,4 +86,3 @@ The accompanying figure illustrates synthetic domains and counts, not live priva
   * `Dispatch.start3()` blocks `source_auth_*` marked jobs directly from direct/public transport; worker HTML challenge pages in authorized mode emit enum-only `auth_blocked`.
   * `store.js` masks `origin`, `source_name`, `allowlisted_origins`, and `name` when `dashboard_hide_filenames` is enabled; `api.js` passes only allowlisted `SAFE_ERROR_CODES` enums.
   * `source_access_status()` now reflects `authorized_mode_enabled` accurately while keeping `YTDLP_AUTHORIZED_SOURCE_METHODS` empty by default.
-

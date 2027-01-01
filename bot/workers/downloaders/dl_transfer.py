@@ -124,10 +124,22 @@ async def download2(
                                     )
                             except facade.asyncio.CancelledError:
                                 # Clean our isolated staging file BEFORE releasing _dl_semaphore
-                                paths = [my_stage, f"{my_stage}.temp"]
+                                await facade.file_io(facade.s_remove, my_stage, f"{my_stage}.temp")
                                 if not facade.tg_gate.media_gate.has_foreground_download():
-                                    paths.append(f"{dl}.temp")
-                                await facade.file_io(facade.s_remove, *paths)
+                                    dl_temp = f"{dl}.temp"
+
+                                    def _remove_unleased_temp(path=dl_temp):
+                                        from bot.utils.queue_utils import claim_unleased_path
+
+                                        try:
+                                            observed = facade.os.lstat(path)
+                                        except FileNotFoundError:
+                                            return
+                                        with claim_unleased_path(path, observed) as acquired:
+                                            if acquired:
+                                                facade.s_remove(path)
+
+                                    await facade.file_io(_remove_unleased_temp)
                                 stage_cleaned = True
                                 if facade._cache_run_token == my_token and not facade.prefetch_manager.ready:
                                     facade._bot.cached = False

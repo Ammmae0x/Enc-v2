@@ -520,6 +520,12 @@ def create_app(token=""):
             and request.get(ROLE) not in ("owner", "admin")
         ):
             raise web.HTTPForbidden()
+        if (
+            request.path == "/api/queue/resume"
+            and (getattr(api._bot, "draining", False) or "maintenance" in getattr(api._bot, "paused", ()))
+            and request.get(ROLE) != "owner"
+        ):
+            raise web.HTTPForbidden()
         if request.path == "/api/queue/bulk":
             info = request.get(RBAC_KEY) or {}
             actor = info.get("id") or ("owner" if request.headers.get("Authorization") else current(request))

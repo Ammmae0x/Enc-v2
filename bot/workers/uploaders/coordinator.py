@@ -55,10 +55,13 @@ def _split_state_key(
 
 def _remaining_split_parts_exist(parts, completed_parts) -> bool:
     """A cached split is reusable when every not-yet-uploaded part exists."""
+    from bot.workers.uploaders.receipts import normalize_split_parts
+
+    completed = normalize_split_parts(completed_parts) if isinstance(completed_parts, dict) else completed_parts
     return bool(parts) and all(
         os.path.isfile(path)
         for idx, path in enumerate(parts, start=1)
-        if idx not in completed_parts
+        if idx not in completed
     )
 
 
@@ -639,7 +642,9 @@ async def _upload_telegram(
                         destination="telegram", success=False, state="FAILED", receipt_unconfirmed=True,
                         error="Previously delivered parts belong to a different output",
                     )
-                completed_parts.update(checkpoint["parts"])
+                from bot.workers.uploaders.receipts import normalize_split_parts
+
+                completed_parts.update(normalize_split_parts(checkpoint["parts"]))
             has_part_tag = bool(
                 caption_template and re.search(r"\{\??part_tag\}", caption_template, re.IGNORECASE)
             )
@@ -866,7 +871,9 @@ def make_delivery_receipt(recipe_fp, result, chat_id, *, saved_bytes, encode_sec
     }
 
 
-async def deliver_cached_variant(message, chat_id, receipt, *, sender_id, spoiler, current_caption=None):
+async def deliver_cached_variant(
+    message, chat_id, receipt, *, sender_id, spoiler, current_caption=None, raise_on_error: bool = False,
+):
     from bot import bot_id, pyro
     from bot.utils.msg_utils import extract_chat_id, user_is_allowed
     from bot.utils.tg_gate import normalize_parse_mode, tg_gate
@@ -888,5 +895,7 @@ async def deliver_cached_variant(message, chat_id, receipt, *, sender_id, spoile
             has_spoiler=spoiler, reply_to_message_id=message.id,
             max_retries=1, max_wait=5, raise_on_flood=False, **kwargs,
         )
-    except Exception:  # noqa: BLE001 - Cached delivery is an optional fast path.
+    except Exception:  # noqa: BLE001 - Cached delivery is an optional fast path unless caller reconciles.
+        if raise_on_error:
+            raise
         return None

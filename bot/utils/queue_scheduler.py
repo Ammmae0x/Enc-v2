@@ -2,6 +2,7 @@
 
 import math
 import time
+from functools import lru_cache
 from urllib.parse import urlsplit
 
 
@@ -38,11 +39,9 @@ def priority(meta):
         return 1
 
 
-def job_host(entry, meta):
+def _normalize_host(raw: str) -> str:
+    # Do not retain full URLs, which may carry signed query strings or credentials.
     try:
-        raw = meta.get("yt_url") or entry[2][4][1]
-        if not isinstance(raw, str) or len(raw) > 16384:
-            return ""
         parsed = urlsplit(raw)
         if parsed.scheme not in ("https", "http") or not parsed.hostname:
             return ""
@@ -53,6 +52,42 @@ def job_host(entry, meta):
             .lower()
             .removeprefix("www.")
         )
+    except (ValueError, UnicodeError):
+        return ""
+
+
+@lru_cache(maxsize=1024)
+def _normalize_authority(authority: str) -> str:
+    # Only cache host authorities, preserving urllib/IDNA validation even for ASCII.
+    return _normalize_host("https://" + authority)
+
+
+def job_host(entry, meta):
+    try:
+        raw = meta.get("yt_url") or entry[2][4][1]
+        if not isinstance(raw, str) or len(raw) > 16384:
+            return ""
+        if raw.startswith("https://"):
+            rest = raw[8:]
+        elif raw.startswith("http://"):
+            rest = raw[7:]
+        else:
+            return _normalize_host(raw)
+        end = len(rest)
+        for sep in ("/", "?", "#"):
+            idx = rest.find(sep)
+            if idx != -1 and idx < end:
+                end = idx
+        authority = rest[:end]
+        if (
+            not authority
+            or len(authority) > 253
+            or any(ch in authority for ch in "\t\r\n")
+            or any(ch in authority for ch in (":", "@", "[", "]", "%", "\\"))
+            or not authority.isascii()
+        ):
+            return _normalize_host(raw)
+        return _normalize_authority(authority)
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, UnicodeError):
         return ""
 

@@ -235,13 +235,10 @@ def _refresh_resume_checkpoint(ctx, checkpoint):
     }
 
 
-async def execute_attempts(ctx, cmd):
-    _ram_stats = {
-        "peak_cgroup_mb": 0.0,
-        "peak_anon_mb": 0.0,
-        "peak_ffmpeg_rss_mb": 0.0,
-        "oom_events_delta": 0,
-    }
+def _bind_runtime_hooks(ctx, *, out_path=None, source_path=None):
+    """Attach RAM governor hold/resume/blackbox hooks around any Encoder launch."""
+    from contextlib import contextmanager
+
     from bot.utils.encode_ram_governor import RuntimeHooks, runtime_hooks
     from bot.utils.memory_forensics import record_blackbox_sample
     from bot.utils.telemetry import _read_proc_smaps_rollup
@@ -251,6 +248,12 @@ async def execute_attempts(ctx, cmd):
         prefetch_manager,
     )
 
+    _ram_stats = {
+        "peak_cgroup_mb": 0.0,
+        "peak_anon_mb": 0.0,
+        "peak_ffmpeg_rss_mb": 0.0,
+        "oom_events_delta": 0,
+    }
     base_oom = None
 
     def sample(mem, lag_ms, pid):
@@ -274,14 +277,37 @@ async def execute_attempts(ctx, cmd):
         record_blackbox_sample(mem, active_stages=stages, loop_lag_ms=lag_ms)
 
     async def resume_prefetch():
-        if (tc.conf.CACHE_DL and not tc.einfo.batch and len(ctx.queue) > 1 and not ctx.self_cached
+        if (tc.conf.CACHE_DL and not tc.einfo.batch and len(getattr(ctx, "queue", ())) > 1
+                and not getattr(ctx, "self_cached", False)
                 and not prefetch_manager.in_flight and not prefetch_manager._suppress_prefetch_reason()):
-            await tc.cache_dl(active_queue_id=ctx.queue_id)
+            await tc.cache_dl(active_queue_id=getattr(ctx, "queue_id", None))
 
-    hooks = RuntimeHooks(ctx.decisions, lambda: hold_background_prefetch(ctx.queue_id), sample,
-                         ctx.dl, ctx.out, resume_prefetch)
-    token = runtime_hooks.set(hooks)
-    try:
+    @contextmanager
+    def _ctx():
+        hooks = RuntimeHooks(
+            ctx.decisions, lambda: hold_background_prefetch(getattr(ctx, "queue_id", None)), sample,
+            source_path if source_path is not None else getattr(ctx, "dl", None),
+            out_path if out_path is not None else getattr(ctx, "out", None),
+            resume_prefetch,
+        )
+        token = runtime_hooks.set(hooks)
+        try:
+            yield _ram_stats
+        finally:
+            runtime_hooks.reset(token)
+            if isinstance(ctx.decisions, dict):
+                for key, value in _ram_stats.items():
+                    prev = ctx.decisions.get(key)
+                    if type(prev) in (int, float):
+                        ctx.decisions[key] = max(prev, value)
+                    else:
+                        ctx.decisions[key] = value
+
+    return _ctx()
+
+
+async def execute_attempts(ctx, cmd):
+    with _bind_runtime_hooks(ctx):
         ctx.encode, stdout, stderr, cmd, ctx.hw_fallback_used = await tc.execute_encode_with_fallback(
             cmd=cmd,
             dl=ctx.dl,
@@ -295,10 +321,6 @@ async def execute_attempts(ctx, cmd):
             stime=ctx._set,
             **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
         )
-    finally:
-        runtime_hooks.reset(token)
-        if isinstance(ctx.decisions, dict):
-            ctx.decisions.update(_ram_stats)
     return cmd, stdout, stderr
 
 
@@ -518,19 +540,20 @@ async def _encode_ladder_rung(ctx, rung_cmd, rung_out, rung_h, profile):
     async with _admit_measured_av1(ctx, rung_cmd, profile) as admitted:
         if admitted is None:
             return "preflight_stopped"
-        r_enc, *_ = await tc.execute_encode_with_fallback(
-            cmd=admitted,
-            dl=ctx.dl,
-            out=rung_out,
-            enc_id=ctx._id,
-            sender=ctx.sender,
-            sender_id=ctx.sender_id,
-            msg_t=ctx.msg_t,
-            op=ctx.op,
-            input_duration=ctx.input_duration,
-            stime=tc.time.time(),
-            **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
-        )
+        with _bind_runtime_hooks(ctx, out_path=rung_out):
+            r_enc, *_ = await tc.execute_encode_with_fallback(
+                cmd=admitted,
+                dl=ctx.dl,
+                out=rung_out,
+                enc_id=ctx._id,
+                sender=ctx.sender,
+                sender_id=ctx.sender_id,
+                msg_t=ctx.msg_t,
+                op=ctx.op,
+                input_duration=ctx.input_duration,
+                stime=tc.time.time(),
+                **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
+            )
     if getattr(tc._bot, "shutting_down", False):
         return "shutdown"
     if r_enc.is_cancelled:
@@ -2149,12 +2172,13 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
                     args = await _admit_av1_quality_candidate(ctx, args, profile)
                     if args is None:
                         return False
-                    retried, *_ = await tc.execute_encode_with_fallback(
-                        cmd=args, dl=ctx.dl, out=candidate, enc_id=ctx._id, sender=ctx.sender,
-                        sender_id=ctx.sender_id, msg_t=ctx.msg_t, op=ctx.op,
-                        input_duration=ctx.input_duration, stime=tc.time.time(),
-                        **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
-                    )
+                    with _bind_runtime_hooks(ctx, out_path=candidate):
+                        retried, *_ = await tc.execute_encode_with_fallback(
+                            cmd=args, dl=ctx.dl, out=candidate, enc_id=ctx._id, sender=ctx.sender,
+                            sender_id=ctx.sender_id, msg_t=ctx.msg_t, op=ctx.op,
+                            input_duration=ctx.input_duration, stime=tc.time.time(),
+                            **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
+                        )
                     if tc._bot.shutting_down:
                         raise tc.asyncio.CancelledError
                     if retried.is_cancelled:
@@ -2283,23 +2307,28 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
         if isinstance(cmd, list) and "-an" in cmd:
             ctx.decisions["strip_audio"] = True
             ctx.decisions["need_audio"] = False
-        ctx.encode = tc.encoder(
-            ctx._id,
-            sender=ctx.sender,
-            event=ctx.msg_t,
-            log=ctx.op,
-            sjob=True,
-            duration=ctx.input_duration,
-            operation="Muxing",
-            client=tc.pyro,
-        )
-        ctx.encode.content_category = (ctx.decisions or {}).get("category")
-        await ctx.encode.start(cmd)
-        try:
-            await ctx.encode.callback(ctx.o_out, ctx._out, ctx.msg_t, ctx.sender_id, stime=smt, text="Muxing…")
-        except Exception as _mux_cb_err:
-            tc.LOGS.debug(f"[thing] Muxing callback UI error (non-fatal): {_mux_cb_err}")
-        stderr = (await ctx.encode.await_completion())[1]
+        with _bind_runtime_hooks(ctx, source_path=ctx.o_out, out_path=ctx._out):
+            ctx.encode = tc.encoder(
+                ctx._id,
+                sender=ctx.sender,
+                event=ctx.msg_t,
+                log=ctx.op,
+                sjob=True,
+                duration=ctx.input_duration,
+                operation="Muxing",
+                client=tc.pyro,
+            )
+            ctx.encode.content_category = (ctx.decisions or {}).get("category")
+            await ctx.encode.start(cmd)
+            try:
+                try:
+                    await ctx.encode.callback(ctx.o_out, ctx._out, ctx.msg_t, ctx.sender_id, stime=smt, text="Muxing…")
+                except Exception as _mux_cb_err:
+                    tc.LOGS.debug(f"[thing] Muxing callback UI error (non-fatal): {_mux_cb_err}")
+                stderr = (await ctx.encode.await_completion())[1]
+            except BaseException:
+                await ctx.encode.abort_unawaited()
+                raise
         if getattr(tc._bot, "shutting_down", False):
             tc.LOGS.info(
                 f"[thing] Shutdown in progress during mux; preserving job {ctx.queue_id}, encoded output, and checkpoint."

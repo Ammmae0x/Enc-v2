@@ -482,6 +482,10 @@ async def _execute_bulk_queue_action(
             matches = [m for m in matches if m[1] != active_id and m[1] not in in_flight_uploads
                        and isinstance(meta_map.get(m[1], {}), dict)
                        and bool(meta_map.get(m[1],{}).get("host_paused")) == (act == "resume")]
+        if act in ("preset", "target"):
+            from bot.workers.uploaders.receipts import has_receipt_state
+
+            matches = [m for m in matches if not has_receipt_state(meta_map.get(m[1]))]
         if dedup:
             from bot.utils.ytdlp_utils import find_duplicate_queue_qids
             protected = {items[0][0], active_id, *in_flight_uploads}
@@ -838,7 +842,11 @@ async def qundo_cmd(event, args, client=None):
             "target": ("target_size", "target_size_bytes", "target_size_label"),
         }.get(action)
         if fields:
+            from bot.workers.uploaders.receipts import has_receipt_state
+
             for key in restored & snap["matched_keys"]:
+                if action in ("preset", "target") and has_receipt_state(cur_meta.get(key)):
+                    continue
                 old = snap_meta.get(key) or {}
                 meta = dict(cur_meta.get(key) or {})
                 for field in fields:

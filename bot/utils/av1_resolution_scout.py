@@ -15,7 +15,8 @@ from bot.utils.av1_full_scout import (
     _unique_stats_object, full_scout_decision,
 )
 from bot.utils.av1_shared_scout import (
-    _profile_stream_consistent, quality_first_display_color_qualified,
+    _DISPLAY_COLOR_FIELDS, _explicit_display_color, _profile_stream_consistent,
+    quality_first_display_color_qualified,
 )
 
 from bot.utils.av1_resolution_stage import (
@@ -129,6 +130,15 @@ def _exact_profile(profile, shape, codec, fmt):
     )
 
 
+def retention_original_color_explicit(profile):
+    """An original-display comparison needs all four native color declarations."""
+    for key in _DISPLAY_COLOR_FIELDS:
+        values = _explicit_display_color(profile, key)
+        if values is None or len(values) != 1:
+            return False
+    return True
+
+
 def _exact_cadence(source_pts, stage_pts, reference_pts, candidate_pts, *, fps=DEFAULT_RETENTION_FPS):
     # _sample_witness returns Decimal normalized decoded PTS. Require both
     # output timelines to be exactly equal and the intended integer cadence.
@@ -169,6 +179,7 @@ def retention_decision(reference_primary, reference_secondary,
         and _exact_profile(stage_profile, _DISPLAY, "ffv1", fmt)
         and _exact_profile(reference_profile, _REFERENCE, "hevc", "yuv420p10le")
         and _exact_profile(candidate_profile, _CANDIDATE, "av1", "yuv420p10le")
+        and retention_original_color_explicit(original_profile)
         and quality_first_display_color_qualified(
             original_profile, stage_profile, reference_profile, candidate_profile)
         and _exact_cadence(source_pts, stage_pts, reference_pts, candidate_pts, fps=fps)

@@ -138,11 +138,17 @@ def _fake_stage_tools(monkeypatch, tmp_path, *, fail=None, fps=30, source_profil
         assert allow_retention_25 is (actual and fps == 25)
         assert retention_ffv1_10bit_stage is (not actual and source_profile == "hevc10")
         stream = {"width": 1920, "height": 1080, "codec_name": codec if actual else "ffv1",
-                  "pix_fmt": fmt, "sample_aspect_ratio": "1:1", "color_space": "bt709"}
+                  "pix_fmt": fmt, "sample_aspect_ratio": "1:1", "color_space": "bt709",
+                  "color_range": "tv", "color_transfer": "bt709", "color_primaries": "bt709"}
         if actual and fail == "missing_sar":
             stream.pop("sample_aspect_ratio")
         if actual and fail == "non_square_sar":
             stream["sample_aspect_ratio"] = "4:3"
+        if actual and fail in ("color_missing", "color_unknown"):
+            if fail == "color_missing":
+                stream.pop("color_primaries")
+            else:
+                stream["color_range"] = "unknown"
         if fail == "color" and not actual:
             stream["color_space"] = "smpte170m"
         profile = dict(width=1920, height=1080, vcodec=stream["codec_name"],
@@ -414,8 +420,9 @@ def test_native_stage_two_threads_preserve_exact_witness_and_limits(monkeypatch)
 
 @pytest.mark.parametrize("failure,reason", [
     ("missing_sar", "aspect_missing"), ("non_square_sar", "aspect_not_square"),
+    ("color_missing", "color_unqualified"), ("color_unknown", "color_unqualified"),
 ])
-def test_original_aspect_rejection_never_allocates_stage(monkeypatch, tmp_path, failure, reason):
+def test_original_display_rejection_never_allocates_stage(monkeypatch, tmp_path, failure, reason):
     import asyncio
     from bot.utils.av1_resolution_stage import RetentionSourceProfileError, verified_retention_stage
 
@@ -424,7 +431,7 @@ def test_original_aspect_rejection_never_allocates_stage(monkeypatch, tmp_path, 
     async def check():
         with pytest.raises(RetentionSourceProfileError) as exc:
             async with verified_retention_stage(source, tmp_path, 16):
-                pytest.fail("unverified aspect yielded")
+                pytest.fail("unverified original display yielded")
         assert exc.value.reason == reason
     asyncio.run(check())
     assert calls == [] and not sem.locked()

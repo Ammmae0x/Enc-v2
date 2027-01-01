@@ -17,7 +17,8 @@ from bot.utils import av1_resolution_preview as preview
 def _profile(shape, codec, fmt):
     w, h = shape
     stream = dict(width=w, height=h, codec_name=codec, pix_fmt=fmt,
-                  sample_aspect_ratio="1:1", color_space="bt709")
+                  sample_aspect_ratio="1:1", color_space="bt709", color_range="tv",
+                  color_transfer="bt709", color_primaries="bt709")
     return dict(width=w, height=h, vcodec=codec, pix_fmt=fmt, video_streams=[stream])
 
 

@@ -189,3 +189,28 @@ def test_hevc10_report_proof_requires_native_10bit_source_and_stage():
     q["stage_profile"] = _profile(1920, 1080, "ffv1", "yuv420p")
     with pytest.raises(ValueError, match="Unqualified resolution proof witness"):
         decide(reports(fps=24), q)
+
+
+@pytest.mark.parametrize("field", ["color_range", "color_space", "color_transfer", "color_primaries"])
+@pytest.mark.parametrize("value", [None, "unknown", "unspecified"])
+def test_unknown_original_display_cannot_qualify_retention(field, value):
+    kwargs = proof()
+    # Matching unknown tags on every output used to yield a strict pass even
+    # though the original-display witness lacked a color declaration.
+    for key in ("original_profile", "stage_profile", "reference_profile", "candidate_profile"):
+        profile = kwargs[key]
+        for mapping in (profile, profile["video_streams"][0]):
+            if value is None:
+                mapping.pop(field)
+            else:
+                mapping[field] = value
+    with pytest.raises(ValueError, match="Unqualified resolution proof witness"):
+        decide(kwargs=kwargs)
+
+
+def test_explicit_output_tags_cannot_invent_missing_original_display_color():
+    kwargs = proof()
+    kwargs["original_profile"].pop("color_range")
+    kwargs["original_profile"]["video_streams"][0].pop("color_range")
+    with pytest.raises(ValueError, match="Unqualified resolution proof witness"):
+        decide(kwargs=kwargs)

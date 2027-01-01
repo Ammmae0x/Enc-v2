@@ -27,3 +27,12 @@ Four-second evidence only; not full-video qualification. Active encoder and pres
 ```
 
 26 focused local tests passed with strict resource/thread warnings, including actual command dispatch authorization and low-memory early refusal before source acquisition. Changed-file Ruff passed.
+
+
+## Original color proof is mandatory
+
+The report compares the original display, not just encoded sample pixels. Its native selected video stream/profile must explicitly and consistently identify color range, matrix, transfer and primaries. Unknown, missing or contradictory source declarations are not inferred from resolution or replaced by encoder defaults. Such a source returns a fixed unavailable explanation immediately after the source probe, before allocating an FFV1 stage. The existing shared adaptive-scout color policy is unchanged.
+
+![Controlled before/after original-display qualification flow](av1-retention-color-gate.svg)
+
+An isolated regression replay of the actual decision function used a complete BT.709 fixture and 13 incomplete-source cases (four fields × missing/unknown/unspecified, plus a missing original range with known output tags). Before the change all 13 incomplete cases yielded a pass; afterward all 13 were rejected. The complete fixture still passed. An isolated execution of the actual stage function, with an instrumented media tool boundary, observed one attempted FFV1 launch before the fix and no launch after it on an unqualified source. These are controlled code-path checks, not measured production RAM or video-quality results. No RAM floor, deadline, reference or candidate recipe changed.

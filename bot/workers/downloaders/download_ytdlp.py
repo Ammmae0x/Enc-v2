@@ -15,10 +15,100 @@ class YtDlp:
         try:
             await self.log_download()
             self.time = ttt = facade.time.time()
+            from bot.utils.source_session_manager import (
+                AUTH_REQUIRED_JOB_KEY,
+                AUTH_REQUIRED_METHOD_KEY,
+                AUTH_REQUIRED_ORIGIN_KEY,
+                SourceSessionError,
+                is_queue_meta_auth_required,
+                source_sessions,
+            )
+
+            job_qid = getattr(self, "queue_id", None)
+            marker_meta = getattr(self, "auth_required_meta", None)
+            if not isinstance(marker_meta, dict) and job_qid is not None:
+                raw_meta = facade._bot.queue_meta.get(job_qid)
+                marker_meta = raw_meta if isinstance(raw_meta, dict) else {}
+            elif not isinstance(marker_meta, dict):
+                marker_meta = {}
+            auth_required = is_queue_meta_auth_required(marker_meta)
+            auth_lease = None
+            try:
+                auth_lease = source_sessions.checkout_for_queue_job(
+                    job_qid,
+                    self.uri,
+                    auth_required=auth_required,
+                    expected_origin=marker_meta.get(AUTH_REQUIRED_ORIGIN_KEY),
+                    expected_method=marker_meta.get(AUTH_REQUIRED_METHOD_KEY),
+                    expected_job_id=marker_meta.get(AUTH_REQUIRED_JOB_KEY),
+                )
+            except SourceSessionError as auth_err:
+                self.download_error = auth_err.code
+                self.un_register()
+                return None
+            if auth_required and auth_lease is None:
+                self.download_error = "authorization_required"
+                self.un_register()
+                return None
+
+            if auth_lease is not None:
+                uri_str = str(self.uri or "")
+                if (
+                    not uri_str.lower().startswith("https://")
+                    or urlsplit(uri_str).path.lower().endswith(".torrent")
+                ):
+                    source_sessions.release_queue_job(
+                        job_qid, consume=True, reason="unauthorized_source"
+                    )
+                    self.download_error = "unauthorized_source"
+                    self.un_register()
+                    return None
+                from bot.utils.ytdlp_utils import download
+
+                auth_dl = dl or sanitize_filename(
+                    Path(urlsplit(uri_str).path).name, default="download"
+                )
+                target = await facade.asyncio.to_thread(
+                    facade.safe_join_under, self.dl_folder or "downloads", auth_dl
+                )
+                display_name = (
+                    getattr(self.dashboard_progress, "display_name", None)
+                    or self.file_name
+                    or facade.os.path.basename(target)
+                )
+                self.dashboard_progress.display_name = display_name
+
+                async def _on_auth_progress(ev):
+                    await self.progress_for_ytdlp(ev, ttt, e, display_name=display_name)
+
+                self.authorized_source_used = True
+                try:
+                    self.path = await download(
+                        self.uri,
+                        target,
+                        self.yt_height if self.yt_height is not None else "best",
+                        cancelled=lambda: self.is_cancelled,
+                        on_progress=_on_auth_progress,
+                        on_meta=None,
+                        public_mirror=False,
+                        source_cover=False,
+                        authorized_session=auth_lease,
+                    )
+                finally:
+                    source_sessions.release_queue_job(
+                        job_qid, consume=True, reason="authorization_required"
+                    )
+                self.un_register()
+                return self.path
+
             if self.yt_height is not None:
+                from bot.utils.host_circuit_breaker import with_mirrors
                 from bot.utils.intel_settings import get_runtime_flag
                 from bot.utils.ytdlp_utils import download
-                target = await facade.asyncio.to_thread(facade.safe_join_under, self.dl_folder or "downloads", dl)
+
+                target = await facade.asyncio.to_thread(
+                    facade.safe_join_under, self.dl_folder or "downloads", dl
+                )
                 display_name = (
                     getattr(self.dashboard_progress, "display_name", None)
                     or self.file_name
@@ -32,37 +122,6 @@ class YtDlp:
                 def _on_yt_meta(meta_info):
                     if isinstance(meta_info, dict):
                         self.resolved_meta.update(meta_info)
-
-                from bot.utils.host_circuit_breaker import with_mirrors
-                from bot.utils.source_session_manager import SourceSessionError, source_sessions
-
-                job_qid = getattr(self, "queue_id", None)
-                auth_lease = None
-                try:
-                    auth_lease = source_sessions.checkout_for_queue_job(job_qid, self.uri)
-                except SourceSessionError as auth_err:
-                    self.download_error = auth_err.code
-                    self.un_register()
-                    return None
-
-                if auth_lease is not None:
-                    self.authorized_source_used = True
-                    try:
-                        self.path = await download(
-                            self.uri,
-                            target,
-                            self.yt_height,
-                            cancelled=lambda: self.is_cancelled,
-                            on_progress=_on_yt_progress,
-                            on_meta=None,
-                            public_mirror=False,
-                            source_cover=False,
-                            authorized_session=auth_lease,
-                        )
-                    finally:
-                        source_sessions.release_queue_job(job_qid, consume=True)
-                    self.un_register()
-                    return self.path
 
                 async def fetch(url):
                     source_cover = (

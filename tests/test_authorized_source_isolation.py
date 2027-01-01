@@ -649,13 +649,23 @@ def test_owner_rbac_csrf_and_selective_replay_endpoints(monkeypatch):
             )
             assert rep.status == 200
             rep_json = await rep.json()
-            assert rep_json == {"ok": True, "status": "authorized_supported_session", "requeued": 1}
+            assert rep_json == {
+                "ok": True,
+                "status": "authorized_supported_session",
+                "store": "quarantine",
+                "requeued": 1,
+            }
             assert (100, 200) in _bot.queue
+            qmeta = _bot.queue_meta[(100, 200)]
+            assert qmeta[ssm.AUTH_REQUIRED_META_KEY] is True
+            assert qmeta[ssm.AUTH_REQUIRED_ORIGIN_KEY] == ORIGIN
+            assert qmeta[ssm.AUTH_REQUIRED_METHOD_KEY] == ssm.SUPPORTED_METHOD
+            assert qmeta[ssm.AUTH_REQUIRED_JOB_KEY] == held_token
             meta_dump = json.dumps(list(_bot.queue_meta.values()))
             assert COOKIE_VAL not in meta_dump
             assert sess["session_id"] not in meta_dump
 
-            # Revoke clears session & fails closed on checkout
+            # Revoke clears session & fails closed on repeated checkouts (sticky)
             rev_res = await c.post(
                 "/api/settings/source-sessions/revoke",
                 headers=csrf_headers,
@@ -663,9 +673,17 @@ def test_owner_rbac_csrf_and_selective_replay_endpoints(monkeypatch):
             )
             assert rev_res.status == 200
             assert (await rev_res.json()) == {"ok": True, "revoked": 1}
-            with pytest.raises(ssm.SourceSessionError) as exc:
-                ssm.source_sessions.checkout_for_queue_job((100, 200), fake_url)
-            assert exc.value.code == "session_revoked"
+            for _ in range(2):
+                with pytest.raises(ssm.SourceSessionError) as exc:
+                    ssm.source_sessions.checkout_for_queue_job(
+                        (100, 200),
+                        fake_url,
+                        auth_required=True,
+                        expected_origin=ORIGIN,
+                        expected_method=ssm.SUPPORTED_METHOD,
+                        expected_job_id=held_token,
+                    )
+                assert exc.value.code == "session_revoked"
 
             # Status reports expired after revocation
             st_after = await (await c.get("/api/settings/source-sessions", headers=AUTH)).json()
@@ -691,3 +709,497 @@ def test_owner_rbac_csrf_and_selective_replay_endpoints(monkeypatch):
     asyncio.run(_run())
     assert COOKIE_VAL not in json.dumps(host_telemetry.get_host_health_snapshot())
     ssm.source_sessions.clear_all_for_test()
+
+
+def test_failed_jobs_replay_marker_rollback_and_1223_consistency(monkeypatch):
+    ssm.source_sessions.clear_all_for_test()
+    monkeypatch.setenv(ALLOW_ENV, f"{ssm.SUPPORTED_METHOD}@{ORIGIN}")
+    monkeypatch.setattr(_bot, "queue", {}, raising=False)
+    monkeypatch.setattr(_bot, "queue_meta", {}, raising=False)
+    monkeypatch.setattr(_bot, "quarantine", {}, raising=False)
+
+    url_a = ORIGIN + "/video/a"
+    url_b = ORIGIN + "/video/b"
+    rec_a = {
+        "queue_id": (301, 1),
+        "name": "failed-a.mkv",
+        "reason": "Authentication required (HTTP 401) — valid credentials or a public link",
+        "err_type": "DOWNLOAD",
+        "category": "AUTH_OR_POLICY",
+        "is_transient": False,
+        "timestamp": 1700000001.0,
+        "queue_meta": {"priority": 1, "file_unique_id": "uid-a", "cookie": "stale-drop"},
+        "job_entry": ["failed-a.mkv", "failed-a.mkv", [0, 0, ["yt-dlp", 720], 0, [True, url_a]]],
+    }
+    rec_b = {
+        "queue_id": (302, 1),
+        "name": "failed-b.mkv",
+        "reason": "Access forbidden (HTTP 403) — blocked by host",
+        "err_type": "DOWNLOAD",
+        "category": "AUTH_OR_POLICY",
+        "is_transient": False,
+        "timestamp": 1700000002.0,
+        "queue_meta": {"priority": 1, "file_unique_id": "uid-b"},
+        "job_entry": ["failed-b.mkv", "failed-b.mkv", [0, 0, ["yt-dlp", 720], 0, [True, url_b]]],
+    }
+    monkeypatch.setattr(_bot, "failed_jobs", [rec_a, rec_b], raising=False)
+
+    from bot.workers.auto import transcode_retry
+
+    # #1223 persistence boundary consistency with non-secret source_auth_required marker
+    marked = {
+        "queue_id": (399, 1),
+        "name": "marked.mkv",
+        "reason": "session_expired",
+        "err_type": "DOWNLOAD",
+        "category": "NETWORK",
+        "is_transient": True,
+        "timestamp": 1700000003.0,
+        "queue_meta": ssm.build_auth_required_marker(
+            origin=ORIGIN, method=ssm.SUPPORTED_METHOD, job_id="fj-deadbeef"
+        ),
+        "job_entry": ["marked.mkv", "marked.mkv", [0, 0, ["yt-dlp", 720], 0, [True, url_a]]],
+    }
+    assert transcode_retry.is_source_access_blocked(marked) is True
+    ser = transcode_retry._serialize_failed_job_record(marked)
+    deser = transcode_retry._deserialize_failed_job_record(ser)
+    for row in (ser, deser):
+        assert row["category"] == "AUTH_OR_POLICY"
+        assert row["is_transient"] is False
+        assert row["recovery_category"] == "auth_or_policy"
+        assert row["queue_meta"][ssm.AUTH_REQUIRED_META_KEY] is True
+
+    saved_states = []
+
+    async def _save_ok(*_a, **_kw):
+        saved_states.append(
+            (dict(_bot.queue), {k: dict(v) for k, v in _bot.queue_meta.items()})
+        )
+        return True
+
+    async def _run():
+        app = create_app(SECRET)
+        async with TestClient(TestServer(app)) as c:
+            base_url = str(c.make_url("/"))[:-1]
+            csrf_headers = {**AUTH, **CSRF, "Origin": base_url}
+
+            st = await (await c.get("/api/settings/source-sessions", headers=AUTH)).json()
+            assert st["failed_jobs_revision"]
+            fj_jobs = [j for j in st["blocked_jobs"] if j["store"] == "failed_jobs"]
+            assert len(fj_jobs) == 2
+            job_a = next(j for j in fj_jobs if j["name"] == "failed-a.mkv")
+            assert job_a["id"].startswith("fj-")
+
+            # Ordinary Failed Jobs bulk/auto retry still refuses auth-blocked rows
+            from bot.workers.handlers import media_tools
+
+            req_n, _, unret_n = await media_tools._requeue_failed_jobs(only_transient=False)
+            assert (req_n, unret_n) == (0, 2)
+
+            # Create session for ordinary Failed Job A only
+            c_res = await c.post(
+                "/api/settings/source-sessions/create",
+                headers=csrf_headers,
+                json={
+                    "origin": ORIGIN,
+                    "job_id": job_a["id"],
+                    "store": "failed_jobs",
+                    "ttl_seconds": 300,
+                    "cookie_export": _netscape().decode(),
+                },
+            )
+            assert c_res.status == 200
+            sess = (await c_res.json())["session"]
+            assert sess["store"] == "failed_jobs"
+
+            monkeypatch.setattr("bot.utils.db_utils.save2db", _save_ok)
+            monkeypatch.setattr("bot.workers.handlers.queue.sync_active_queue_uids", lambda: None)
+            monkeypatch.setattr("bot.utils.batch_utils.retry_needs_batch_selection", lambda q, e: False)
+            monkeypatch.setattr("bot.utils.web_subs.retry_metadata", lambda m: dict(m))
+
+            # Stale revision fails closed without touching queue or failed_jobs
+            stale = await c.post(
+                "/api/settings/source-sessions/replay",
+                headers=csrf_headers,
+                json={
+                    "id": job_a["id"],
+                    "store": "failed_jobs",
+                    "session_id": sess["session_id"],
+                    "revision": "0000000000000000",
+                },
+            )
+            assert stale.status == 409
+            assert not _bot.queue and len(_bot.failed_jobs) == 2
+
+            # Failure during failed_jobs commit rolls back queue, failed_jobs, and keeps lease usable
+            async def _fail_change(_key, _fn, *_args):
+                raise RuntimeError("disk full")
+
+            monkeypatch.setattr("bot.utils.backup_utils.change_config_locked", _fail_change)
+            fail_res = await c.post(
+                "/api/settings/source-sessions/replay",
+                headers=csrf_headers,
+                json={
+                    "id": job_a["id"],
+                    "store": "failed_jobs",
+                    "session_id": sess["session_id"],
+                    "revision": job_a["revision"],
+                },
+            )
+            assert fail_res.status == 503
+            assert not _bot.queue
+            assert len(_bot.failed_jobs) == 2
+            assert ssm.source_sessions.get_lease(sess["session_id"]).is_live()
+
+            # Crash between queue commit and in-memory binding: non-secret marker is ALREADY persisted
+            def _boom_bind(*_a, **_kw):
+                raise ssm.SourceSessionError("session_expired", http_status=403)
+
+            monkeypatch.setattr(ssm.source_sessions, "bind_queue_job", _boom_bind)
+            crash_res = await c.post(
+                "/api/settings/source-sessions/replay",
+                headers=csrf_headers,
+                json={
+                    "id": job_a["id"],
+                    "store": "failed_jobs",
+                    "session_id": sess["session_id"],
+                    "revision": job_a["revision"],
+                },
+            )
+            assert crash_res.status == 403
+            committed_meta = saved_states[-2][1][(301, 1)]
+            assert committed_meta[ssm.AUTH_REQUIRED_META_KEY] is True
+            assert committed_meta[ssm.AUTH_REQUIRED_ORIGIN_KEY] == ORIGIN
+            assert committed_meta[ssm.AUTH_REQUIRED_METHOD_KEY] == ssm.SUPPORTED_METHOD
+            assert committed_meta[ssm.AUTH_REQUIRED_JOB_KEY] == job_a["id"]
+            assert "cookie" not in committed_meta
+            assert COOKIE_VAL not in json.dumps(committed_meta)
+            assert sess["session_id"] not in json.dumps(committed_meta)
+            # And rollback restored queue & kept both failed jobs intact
+            assert not _bot.queue and len(_bot.failed_jobs) == 2
+
+            # Now succeed cleanly on selective replay of ONLY failed-a.mkv
+            monkeypatch.undo()
+            monkeypatch.setenv(ALLOW_ENV, f"{ssm.SUPPORTED_METHOD}@{ORIGIN}")
+            monkeypatch.setattr(_bot, "queue", {}, raising=False)
+            monkeypatch.setattr(_bot, "queue_meta", {}, raising=False)
+            monkeypatch.setattr(_bot, "quarantine", {}, raising=False)
+            monkeypatch.setattr(_bot, "failed_jobs", [rec_a, rec_b], raising=False)
+            monkeypatch.setattr("bot.utils.db_utils.save2db", _save_ok)
+            monkeypatch.setattr("bot.workers.handlers.queue.sync_active_queue_uids", lambda: None)
+            monkeypatch.setattr("bot.utils.batch_utils.retry_needs_batch_selection", lambda q, e: False)
+            monkeypatch.setattr("bot.utils.web_subs.retry_metadata", lambda m: dict(m))
+
+            async def _commit_ok(_key, fn, *args):
+                assert fn(*args) is not False
+
+            monkeypatch.setattr("bot.utils.backup_utils.change_config_locked", _commit_ok)
+            monkeypatch.setattr("bot.workers.auto.transcode.persist_failed_jobs", lambda: True)
+
+            ok_rep = await c.post(
+                "/api/settings/source-sessions/replay",
+                headers=csrf_headers,
+                json={
+                    "id": job_a["id"],
+                    "store": "failed_jobs",
+                    "session_id": sess["session_id"],
+                    "revision": job_a["revision"],
+                },
+            )
+            assert ok_rep.status == 200
+            assert (await ok_rep.json()) == {
+                "ok": True,
+                "status": "authorized_supported_session",
+                "store": "failed_jobs",
+                "requeued": 1,
+            }
+            assert list(_bot.queue.keys()) == [(301, 1)]
+            assert [r["name"] for r in _bot.failed_jobs] == ["failed-b.mkv"]
+            assert _bot.queue_meta[(301, 1)][ssm.AUTH_REQUIRED_META_KEY] is True
+            assert "cookie" not in _bot.queue_meta[(301, 1)]
+            # Original snapshot must not have been mutated in place
+            assert rec_a["queue_meta"].get("cookie") == "stale-drop"
+
+    asyncio.run(_run())
+    ssm.source_sessions.clear_all_for_test()
+
+
+def test_restart_expired_revoked_and_height_independent_enforcement(monkeypatch, tmp_path):
+    from bot.workers.downloaders.download import Downloader
+
+    ssm.source_sessions.clear_all_for_test()
+    monkeypatch.setenv(ALLOW_ENV, f"{ssm.SUPPORTED_METHOD}@{ORIGIN}")
+    url = ORIGIN + "/media/file.mp4"
+    marker = ssm.build_auth_required_marker(
+        origin=ORIGIN, method=ssm.SUPPORTED_METHOD, job_id="fj-abc123"
+    )
+    qid = (501, 9)
+    monkeypatch.setattr(_bot, "queue_meta", {qid: dict(marker)}, raising=False)
+
+    public_called = []
+    direct_called = []
+
+    async def _public_download(*_a, **_kw):
+        public_called.append("download")
+        raise AssertionError("public download must never run")
+
+    async def _direct_http(*_a, **_kw):
+        direct_called.append("direct")
+        raise AssertionError("DirectHTTP must never run")
+
+    monkeypatch.setattr("bot.utils.ytdlp_utils.download", _public_download)
+    monkeypatch.setattr(Downloader, "_download_http_direct", _direct_http)
+
+    async def _run():
+        # 1) Simulate crash/restart: persisted marker exists, in-memory store is EMPTY.
+        for height in (720, None):
+            dl = Downloader(uri=url, folder=str(tmp_path))
+            dl.queue_id = qid
+            dl.yt_height = height
+            res = await dl.start2("file.mp4", None, None, None)
+            assert res is None
+            assert dl.download_error == "authorization_required"
+
+        # 2) DirectHTTP refuses auth-marked job directly.
+        dl_dir = Downloader(uri=url, folder=str(tmp_path))
+        dl_dir.queue_id = qid
+        with pytest.raises(PermissionError) as dir_exc:
+            await dl_dir._fetch_http(url, "file.mp4", None)
+        assert str(dir_exc.value) == "authorization_required"
+
+        # 3) Live session with yt_height=None STILL uses isolated ytdlp_utils.download, never DirectHTTP.
+        created = ssm.source_sessions.create_session(
+            origin=ORIGIN, cookie_export=_netscape(), ttl_seconds=300, job_id="fj-abc123"
+        )
+        ssm.source_sessions.bind_queue_job(
+            created["session_id"], qid, expected_job_id="fj-abc123", expected_origin=ORIGIN
+        )
+        seen_kwargs = {}
+
+        async def _auth_download(u, _t, h, **kw):
+            seen_kwargs["url"] = u
+            seen_kwargs["height"] = h
+            seen_kwargs.update(kw)
+            return str(tmp_path / "ok.mp4")
+
+        monkeypatch.setattr("bot.utils.ytdlp_utils.download", _auth_download)
+        dl_live = Downloader(uri=url, folder=str(tmp_path))
+        dl_live.queue_id = qid
+        dl_live.yt_height = None
+        out = await dl_live.start2("file.mp4", None, None, None)
+        assert out == str(tmp_path / "ok.mp4")
+        assert seen_kwargs["authorized_session"] is not None
+        assert seen_kwargs["on_meta"] is None
+        assert seen_kwargs["public_mirror"] is False
+        assert seen_kwargs["source_cover"] is False
+        assert seen_kwargs["height"] == "best"
+
+        # 4) After single-use consumption, retry STILL fails closed (never falls back to public/direct).
+        monkeypatch.setattr("bot.utils.ytdlp_utils.download", _public_download)
+        dl_retry = Downloader(uri=url, folder=str(tmp_path))
+        dl_retry.queue_id = qid
+        dl_retry.yt_height = None
+        assert await dl_retry.start2("file.mp4", None, None, None) is None
+        assert dl_retry.download_error == "authorization_required"
+
+        # 5) Sticky revocation persists even WITHOUT queue_meta marker.
+        qid2 = (502, 9)
+        c2 = ssm.source_sessions.create_session(
+            origin=ORIGIN, cookie_export=_netscape(), ttl_seconds=300, job_id="fj-sticky"
+        )
+        ssm.source_sessions.bind_queue_job(
+            c2["session_id"], qid2, expected_job_id="fj-sticky", expected_origin=ORIGIN
+        )
+        ssm.source_sessions.revoke(c2["session_id"])
+        for _ in range(2):
+            dl_rev = Downloader(uri=url, folder=str(tmp_path))
+            dl_rev.queue_id = qid2
+            dl_rev.yt_height = None
+            assert await dl_rev.start2("file.mp4", None, None, None) is None
+            assert dl_rev.download_error == "session_revoked"
+
+    asyncio.run(_run())
+    assert not public_called
+    assert not direct_called
+    ssm.source_sessions.clear_all_for_test()
+
+
+def test_transcode_download_skips_auto_retry_for_auth_required(monkeypatch):
+    from bot.workers.auto import transcode as tc
+    from bot.workers.auto import transcode_retry
+
+    ssm.source_sessions.clear_all_for_test()
+    qid = (601, 1)
+    url = ORIGIN + "/v"
+    marker = ssm.build_auth_required_marker(
+        origin=ORIGIN, method=ssm.SUPPORTED_METHOD, job_id="fj-no-retry"
+    )
+    monkeypatch.setattr(_bot, "queue_meta", {qid: dict(marker)}, raising=False)
+    monkeypatch.setattr(_bot, "failed_jobs", [], raising=False)
+    monkeypatch.setattr(_bot, "quarantine", {}, raising=False)
+    monkeypatch.setattr(tc, "persist_failed_jobs", lambda: True)
+
+    # Even a transient network message MUST NOT enter auto-retry when auth marker is present.
+    assert transcode_retry.download_retry_scope(
+        "connection timed out", 1, "media.example", queue_meta=marker
+    ) is None
+    # Auth failure enum codes MUST NOT enter auto-retry even without queue_meta.
+    for code in ssm.AUTH_FAILURE_CODES:
+        assert transcode_retry.download_retry_scope(code, 1, "media.example") is None
+    # Public unmarked transient failure still retries normally.
+    assert transcode_retry.download_retry_scope(
+        "connection timed out", 1, "media.example", queue_meta={}
+    ) == "host:media.example"
+
+    # Recording failure retains non-secret marker and persists AUTH_OR_POLICY / non-transient.
+    entry = ["clip.mp4", "clip.mp4", [0, 0, ["yt-dlp", 720], 0, [True, url]]]
+    rec = transcode_retry._record_failed_job(
+        qid, "clip.mp4", "authorization_required", job_val=entry, err_type="DOWNLOAD"
+    )
+    assert rec is not None
+    assert rec["category"] == "AUTH_OR_POLICY"
+    assert rec["is_transient"] is False
+    assert rec["recovery_category"] == "auth_or_policy"
+    assert rec["queue_meta"][ssm.AUTH_REQUIRED_META_KEY] is True
+    assert rec["queue_meta"][ssm.AUTH_REQUIRED_ORIGIN_KEY] == ORIGIN
+    ssm.source_sessions.clear_all_for_test()
+
+
+def test_disallowed_methods_bodies_and_cross_origin_307_redirect_blocked(monkeypatch):
+    import http.client
+
+    from yt_dlp.networking import Request as YdlRequest
+
+    monkeypatch.setattr(ytdlp_worker, "authorize", lambda _u: None)
+    profile = ssp.parse_exact_origin_profile(
+        ORIGIN, _netscape(), now=time.time(), expires_at=time.time() + 300
+    )
+    guard = ytdlp_worker._AuthorizedTransportGuard(profile, ssp)
+
+    # Reject disallowed methods
+    for bad_method in ("POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
+        req = urllib.request.Request(ORIGIN + "/api", method=bad_method)
+        with pytest.raises(PermissionError) as exc:
+            guard.validate_request(req)
+        assert str(exc.value) == "unauthorized_source"
+
+    # Reject any request body (even empty b"") on GET/HEAD or yt_dlp.networking.Request
+    for payload in (b"secret=1", b""):
+        req = urllib.request.Request(ORIGIN + "/api", data=payload, method="GET")
+        with pytest.raises(PermissionError) as exc:
+            guard.validate_request(req)
+        assert str(exc.value) == "unauthorized_source"
+        yreq = YdlRequest(ORIGIN + "/api", data=payload, method="GET")
+        with pytest.raises(PermissionError) as exc:
+            guard.validate_request(yreq)
+        assert str(exc.value) == "unauthorized_source"
+
+    # Reject Transfer-Encoding and non-zero Content-Length
+    te_req = urllib.request.Request(
+        ORIGIN + "/api", headers={"Transfer-Encoding": "chunked"}, method="GET"
+    )
+    with pytest.raises(PermissionError):
+        guard.validate_request(te_req)
+    cl_req = urllib.request.Request(
+        ORIGIN + "/api", headers={"Content-Length": "42"}, method="GET"
+    )
+    with pytest.raises(PermissionError):
+        guard.validate_request(cl_req)
+
+    # Allow clean GET and HEAD without body
+    assert guard.validate_request(urllib.request.Request(ORIGIN + "/v", method="GET")) == "GET"
+    assert guard.validate_request(urllib.request.Request(ORIGIN + "/v", method="HEAD")) == "HEAD"
+
+    # Redirect handler closes fp and rejects POST/body on 307 redirect
+    class _BaseRH:
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return urllib.request.Request(
+                newurl, data=req.data, headers=dict(req.headers), method=req.get_method()
+            )
+
+    arh = ytdlp_worker._make_auth_redirect_handler(_BaseRH, guard)()
+    closed = []
+
+    class _FP:
+        def close(self):
+            closed.append(True)
+
+    with pytest.raises(PermissionError):
+        arh.redirect_request(
+            urllib.request.Request(ORIGIN + "/a", data=b"body", method="POST"),
+            _FP(),
+            307,
+            "Temporary Redirect",
+            {},
+            "https://cdn.example/b",
+        )
+    assert closed == [True]
+
+    # Cross-origin 307 redirect on clean GET strips Cookie, Authorization, Referer, Origin and forwards no body
+    redir = arh.redirect_request(
+        urllib.request.Request(
+            ORIGIN + "/a",
+            headers={
+                "Cookie": f"sid={COOKIE_VAL}",
+                "Authorization": f"Bearer {STALE_AUTH}",
+                "Referer": ORIGIN + "/private",
+                "Origin": ORIGIN,
+                "X-Auth-Token": "nope",
+            },
+            method="GET",
+        ),
+        _FP(),
+        307,
+        "Temporary Redirect",
+        {},
+        "https://cdn.example/b",
+    )
+    assert redir is not None
+    assert redir.data is None
+    assert redir.get_method() == "GET"
+    hdr_dump = json.dumps(dict(redir.headers))
+    assert COOKIE_VAL not in hdr_dump
+    assert STALE_AUTH not in hdr_dump
+    assert "Referer" not in redir.headers
+    assert "Origin" not in redir.headers
+    assert "X-Auth-Token" not in hdr_dump
+
+    # GuardedDL.urlopen & checked_redirect enforce the same no-body/method guard
+    GuardedDL = ytdlp_worker._make_guarded_cls(
+        _BaseRH, UrllibRH, YoutubeDL, height_cap=720, mode="download", auth_guard=guard
+    )
+    ydl = GuardedDL({"quiet": True})
+    with pytest.raises(PermissionError):
+        ydl.urlopen(YdlRequest(ORIGIN + "/api", data=b"leak", method="POST"))
+    prev_guard = ytdlp_worker._active_auth_guard
+    ytdlp_worker._active_auth_guard = guard
+    try:
+        with pytest.raises(PermissionError):
+            _BaseRH().redirect_request(
+                urllib.request.Request(ORIGIN + "/a", data=b"leak", method="POST"),
+                _FP(),
+                307,
+                "Temporary Redirect",
+                {},
+                "https://cdn.example/b",
+            )
+    finally:
+        ytdlp_worker._active_auth_guard = prev_guard
+
+    # HTTP handler do_open and _pooled_open refuse POST/body before opening a socket
+    opened = []
+    handler_cls = ytdlp_worker._make_keepalive_http_handler(
+        urllib.request.HTTPSHandler,
+        lambda *_a, **_kw: opened.append("sock"),
+        ytdlp_worker._KeepAlivePool(),
+        auth_guard=guard,
+    )
+    h = handler_cls()
+    with pytest.raises(PermissionError):
+        h.do_open(
+            http.client.HTTPSConnection,
+            urllib.request.Request(ORIGIN + "/x", data=b"leak", method="POST"),
+        )
+    with pytest.raises(PermissionError):
+        h.https_open(urllib.request.Request(ORIGIN + "/x", data=b"leak", method="GET"))
+    assert opened == []

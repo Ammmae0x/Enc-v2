@@ -69,6 +69,81 @@ ERROR_CODES = frozenset(
 _JOB_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}\Z", re.ASCII)
 _SESSION_ID_RE = re.compile(r"^[a-f0-9]{24}\Z", re.ASCII)
 
+AUTH_REQUIRED_META_KEY = "source_auth_required"
+AUTH_REQUIRED_ORIGIN_KEY = "source_auth_origin"
+AUTH_REQUIRED_METHOD_KEY = "source_auth_method"
+AUTH_REQUIRED_JOB_KEY = "source_auth_job_id"
+AUTH_META_KEYS = (
+    AUTH_REQUIRED_META_KEY,
+    AUTH_REQUIRED_ORIGIN_KEY,
+    AUTH_REQUIRED_METHOD_KEY,
+    AUTH_REQUIRED_JOB_KEY,
+)
+FORBIDDEN_META_SECRET_KEYS = frozenset(
+    {
+        "session_id",
+        "cookie",
+        "cookies",
+        "cookie_export",
+        "cookie_file",
+        "cookies_file",
+        "authorization",
+        "proxy_authorization",
+        "token",
+        "password",
+        "passwd",
+        "secret",
+        "http_headers",
+        "headers",
+    }
+)
+AUTH_FAILURE_CODES = frozenset(
+    {
+        "authorization_required",
+        "session_expired",
+        "session_revoked",
+        "unauthorized_source",
+        "origin_mismatch",
+        "auth_blocked",
+    }
+)
+
+
+def is_queue_meta_auth_required(meta: Any) -> bool:
+    """Return True if queue metadata carries any non-secret source-auth marker."""
+    if not isinstance(meta, dict):
+        return False
+    if meta.get(AUTH_REQUIRED_META_KEY) is True:
+        return True
+    return any(key in meta and meta[key] not in (None, False, "") for key in AUTH_META_KEYS)
+
+
+def strip_forbidden_auth_meta_keys(meta: dict[str, Any]) -> dict[str, Any]:
+    """Return a shallow copy stripped of secret-bearing key names."""
+    return {
+        k: v
+        for k, v in meta.items()
+        if str(k or "").strip().lower() not in FORBIDDEN_META_SECRET_KEYS
+    }
+
+
+def build_auth_required_marker(*, origin: str, method: str, job_id: str) -> dict[str, Any]:
+    """Build strictly non-secret metadata binding a queued job to authorized mode."""
+    if not isinstance(method, str) or method.strip().lower() not in SUPPORTED_METHODS:
+        raise SourceSessionError("unauthorized_source", http_status=403)
+    norm_method = method.strip().lower()
+    canon_origin = canonical_https_origin(origin)
+    if canon_origin is None:
+        raise SourceSessionError("unauthorized_source", http_status=403)
+    if not isinstance(job_id, str) or not _JOB_ID_RE.fullmatch(job_id.strip()):
+        raise SourceSessionError("invalid_request", http_status=400)
+    return {
+        AUTH_REQUIRED_META_KEY: True,
+        AUTH_REQUIRED_ORIGIN_KEY: canon_origin,
+        AUTH_REQUIRED_METHOD_KEY: norm_method,
+        AUTH_REQUIRED_JOB_KEY: job_id.strip(),
+    }
+
 
 class SourceSessionError(ValueError):
     """Enum-only error code; never carries cookie, header, URL, or credential data."""
@@ -559,42 +634,95 @@ class SourceSessionStore:
                 self._queue_bindings.popitem(last=False)
         return lease
 
+    def is_queue_job_restricted(self, queue_id: Any) -> bool:
+        """Return True if ``queue_id`` has an active or revoked/consumed auth binding."""
+        if queue_id is None:
+            return False
+        with self._lock:
+            return queue_id in self._queue_bindings or queue_id in self._revoked_queue_bindings
+
+    def _mark_revoked_queue_locked(self, queue_id: Any, reason: str) -> None:
+        safe_reason = reason if reason in AUTH_FAILURE_CODES else "authorization_required"
+        self._revoked_queue_bindings[queue_id] = safe_reason
+        self._revoked_queue_bindings.move_to_end(queue_id)
+        while len(self._revoked_queue_bindings) > self._max_sessions * 4:
+            self._revoked_queue_bindings.popitem(last=False)
+
     def checkout_for_queue_job(
         self,
         queue_id: Any,
         url: str,
         *,
+        auth_required: bool = False,
+        expected_origin: str | None = None,
+        expected_method: str | None = None,
+        expected_job_id: str | None = None,
         now_wall: float | None = None,
         now_mono: float | None = None,
     ) -> AuthorizedSourceLease | None:
-        """Return the active lease bound to ``queue_id``, or ``None`` if unbound.
+        """Return the active lease bound to ``queue_id``, or ``None`` if not restricted.
 
-        If ``queue_id`` WAS bound to a session that has since expired, been
-        revoked, or mismatched origin/allowlist, raise ``SourceSessionError``
-        so execution fails closed without falling back to global cookies or mirrors.
+        If ``auth_required`` is True (persisted non-secret queue marker) or
+        ``queue_id`` had a bound session that expired, was revoked, or was
+        consumed, raise ``SourceSessionError`` so execution fails closed without
+        falling back to public/global cookies, direct HTTP, aria2, or mirrors.
         """
+        if auth_required:
+            canon_url = canonical_https_origin(url)
+            if canon_url is None:
+                raise SourceSessionError("unauthorized_source", http_status=403)
+            canon_expected = canonical_https_origin(expected_origin or "")
+            if canon_expected is None:
+                raise SourceSessionError("authorization_required", http_status=403)
+            if canon_url != canon_expected:
+                raise SourceSessionError("origin_mismatch", http_status=403)
+            norm_method = str(expected_method or "").strip().lower()
+            if norm_method not in SUPPORTED_METHODS or not is_method_allowlisted(
+                canon_expected, norm_method
+            ):
+                raise SourceSessionError("unauthorized_source", http_status=403)
         if queue_id is None:
+            if auth_required:
+                raise SourceSessionError("authorization_required", http_status=403)
             return None
         with self._lock:
-            revoked_reason = self._revoked_queue_bindings.pop(queue_id, None)
+            # Never pop the sticky revoked/consumed marker on checkout; only a new
+            # explicit owner-authorized bind_queue_job clears it.
+            revoked_reason = self._revoked_queue_bindings.get(queue_id)
             sid = self._queue_bindings.get(queue_id)
         if revoked_reason is not None and sid is None:
             raise SourceSessionError(revoked_reason, http_status=403)
         if sid is None:
+            if auth_required:
+                raise SourceSessionError("authorization_required", http_status=403)
             return None
         lease = self.get_lease(sid, now_wall=now_wall, now_mono=now_mono)
         if canonical_https_origin(url) != lease.origin:
             raise SourceSessionError("origin_mismatch", http_status=403)
+        if auth_required:
+            if expected_origin and canonical_https_origin(expected_origin) != lease.origin:
+                raise SourceSessionError("origin_mismatch", http_status=403)
+            if expected_method and lease.method != str(expected_method).strip().lower():
+                raise SourceSessionError("unauthorized_source", http_status=403)
+            if expected_job_id and lease.job_id != expected_job_id:
+                raise SourceSessionError("job_mismatch", http_status=403)
         if not is_method_allowlisted(lease.origin, lease.method):
             raise SourceSessionError("unauthorized_source", http_status=403)
         return lease
 
-    def release_queue_job(self, queue_id: Any, *, consume: bool = True) -> None:
+    def release_queue_job(
+        self,
+        queue_id: Any,
+        *,
+        consume: bool = True,
+        reason: str = "authorization_required",
+    ) -> None:
         if queue_id is None:
             return
         with self._lock:
-            self._revoked_queue_bindings.pop(queue_id, None)
             sid = self._queue_bindings.pop(queue_id, None)
+            if consume:
+                self._mark_revoked_queue_locked(queue_id, reason)
             lease = self._sessions.pop(sid, None) if (consume and sid) else None
             if lease is not None:
                 self._record_tombstone_locked(lease, STATUS_EXPIRED)

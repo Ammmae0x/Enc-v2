@@ -648,22 +648,36 @@ async def acquire(ctx: tc.TranscodeJob):
             ctx.download = tc.downloader(
                 ctx.sender_id_num, ctx.op, ctx._id, uri=tc.einfo.uri, dl_info=True, qbit=tc.einfo.qbit
             )
+            from bot.utils.source_session_manager import (
+                AUTH_META_KEYS,
+                is_queue_meta_auth_required,
+            )
+
+            _job_meta = tc._bot.queue_meta.get(ctx.queue_id) or {}
+            _auth_req = is_queue_meta_auth_required(_job_meta)
             if ctx.m[0] == "yt-dlp":
-                _yt_meta = tc._bot.queue_meta.get(ctx.queue_id) or {}
-                ctx.download.cover_mode = _yt_meta.get("video_cover_mode")
+                ctx.download.cover_mode = _job_meta.get("video_cover_mode")
                 ctx.download.yt_height = (
-                    _yt_meta.get("yt_height")
+                    _job_meta.get("yt_height")
                     or getattr(tc._bot, "ytdlp_default_quality", "best")
                     or "best"
                 )
                 ctx.download.uri = tc.einfo.uri
-                if isinstance(_yt_meta, dict) and _yt_meta.get("yt_title"):
-                    ctx.download.dashboard_progress.display_name = str(_yt_meta["yt_title"])
+                if isinstance(_job_meta, dict) and _job_meta.get("yt_title"):
+                    ctx.download.dashboard_progress.display_name = str(_job_meta["yt_title"])
             ctx.download._sender = ctx.sender
             ctx.download.queue_id = ctx.queue_id
-            downloaded = await ctx.download.start(
-                ctx.name, None, ctx.message, ctx.msg_p, select=tc.einfo.select
-            )
+            if _auth_req:
+                ctx.download.auth_required_meta = {
+                    k: _job_meta[k] for k in AUTH_META_KEYS if k in _job_meta
+                }
+            if _auth_req and (tc.einfo.qbit or not str(tc.einfo.uri or "").lower().startswith("https://")):
+                ctx.download.download_error = "unauthorized_source"
+                downloaded = None
+            else:
+                downloaded = await ctx.download.start(
+                    ctx.name, None, ctx.message, ctx.msg_p, select=tc.einfo.select
+                )
             cooldown_only = (getattr(ctx.download, "host_cooldown_deferred", False) is True
                              and not ctx.download.is_cancelled)
             if (ctx.download.is_cancelled or ctx.download.download_error) and not cooldown_only:
@@ -691,7 +705,12 @@ async def acquire(ctx: tc.TranscodeJob):
                     dc_id = (tc._bot.queue_meta.get(ctx.queue_id) or {}).get("dc_id")
                     source = str(tc.einfo.uri or "")
                     host = normalize_host(source) if source.startswith(("http://", "https://")) else None
-                    scope = download_retry_scope(reason, dc_id, host)
+                    scope = download_retry_scope(
+                        reason,
+                        dc_id,
+                        host,
+                        queue_meta=(tc._bot.queue_meta.get(ctx.queue_id) or _job_meta),
+                    )
                     if scope is not None:
                         retry_kwargs = {"cooldown_only": True} if cooldown_only else {}
                         if await tc.schedule_retry(ctx.queue_id, reason, scope=scope, **retry_kwargs):

@@ -475,6 +475,9 @@ class _InertCookieJar:
         return 0
 
 
+_ALLOWED_AUTH_METHODS = frozenset({"GET", "HEAD"})
+
+
 class _AuthorizedTransportGuard:
     """Enforces exact-origin, live, non-revoked cookie projection at final dispatch."""
 
@@ -519,6 +522,32 @@ class _AuthorizedTransportGuard:
             raise PermissionError("session_revoked")
         if not self.is_live(now_wall=now_wall, now_mono=now_mono):
             raise PermissionError("session_expired")
+
+    def validate_request(self, req):
+        """Allow only safe read-only GET/HEAD requests with no request body."""
+        if getattr(req, "proxies", None):
+            raise PermissionError("unauthorized_source")
+        if getattr(req, "data", None) is not None:
+            raise PermissionError("unauthorized_source")
+        if hasattr(req, "get_method"):
+            method = str(req.get_method() or "").strip().upper()
+        else:
+            raw_method = getattr(req, "method", None)
+            method = str(raw_method).strip().upper() if raw_method else "GET"
+        if method not in _ALLOWED_AUTH_METHODS:
+            raise PermissionError("unauthorized_source")
+        hdrs = {}
+        for attr in ("unredirected_hdrs", "headers"):
+            val = getattr(req, attr, None)
+            if isinstance(val, dict) or hasattr(val, "items"):
+                hdrs.update(val.items())
+        for k, v in hdrs.items():
+            low = str(k or "").strip().lower()
+            if low == "transfer-encoding":
+                raise PermissionError("unauthorized_source")
+            if low == "content-length" and str(v or "").strip() not in ("", "0"):
+                raise PermissionError("unauthorized_source")
+        return method
 
     def canonical_origin(self, url):
         return self._profile_mod.canonical_https_origin(url)
@@ -759,6 +788,7 @@ def _make_auth_redirect_handler(base_redirect_handler, auth_guard):
             joined = urllib.parse.urljoin(req.full_url, newurl)
             try:
                 auth_guard._check_live_or_raise()
+                method = auth_guard.validate_request(req)
                 authorize(joined)
                 parsed = urllib.parse.urlsplit(joined)
                 if parsed.scheme.lower() != "https":
@@ -776,14 +806,17 @@ def _make_auth_redirect_handler(base_redirect_handler, auth_guard):
             )
             clean_req = _UrllibRequest(
                 joined,
-                data=getattr(req, "data", None),
+                data=None,
                 headers=clean_hdrs,
                 origin_req_host=getattr(req, "origin_req_host", None),
                 unverifiable=True,
-                method=req.get_method(),
+                method=method,
             )
-            # Call base RedirectHandler with already-scrubbed Request; never forward raw headers.
-            return super().redirect_request(clean_req, fp, code, msg, headers, joined)
+            # Call base RedirectHandler with already-scrubbed Request; never forward raw headers or bodies.
+            redirected = super().redirect_request(clean_req, fp, code, msg, headers, joined)
+            if redirected is not None:
+                auth_guard.validate_request(redirected)
+            return redirected
 
     return _AuthorizedRedirectHandler
 
@@ -811,6 +844,7 @@ def _make_keepalive_http_handler(
                 return super().do_open(http_class, req, **http_conn_args)
             if req.headers.get("Ytdl-socks-proxy") or getattr(req, "_tunnel_host", None):
                 raise PermissionError("unauthorized_source")
+            method = auth_guard.validate_request(req)
             full_url = req.get_full_url()
             host_port = req.host
             if not host_port:
@@ -835,11 +869,11 @@ def _make_keepalive_http_handler(
             try:
                 auth_guard._check_live_or_raise()
                 conn.request(
-                    req.get_method(),
+                    method,
                     req.selector,
-                    req.data,
-                    headers,
-                    encode_chunked=req.has_header("Transfer-encoding"),
+                    body=None,
+                    headers=headers,
+                    encode_chunked=False,
                 )
                 resp = conn.getresponse()
             except BaseException:
@@ -855,11 +889,13 @@ def _make_keepalive_http_handler(
             return resp
 
         def _pooled_open(self, conn_factory, req, scheme, *, context=None):
+            auth_method = None
             if auth_guard is not None:
                 if req.headers.get("Ytdl-socks-proxy") or getattr(req, "_tunnel_host", None):
                     raise PermissionError("unauthorized_source")
                 if scheme != "https":
                     raise PermissionError("unauthorized_source")
+                auth_method = auth_guard.validate_request(req)
             elif req.headers.get("Ytdl-socks-proxy"):
                 return self.do_open(conn_factory, req, **({"context": context} if context else {}))
             host_port = req.host
@@ -882,8 +918,9 @@ def _make_keepalive_http_handler(
             hostname = parsed.hostname or host_port
             port = parsed.port or (443 if scheme == "https" else 80)
             pool_key = (scheme, hostname.lower(), port, bool(no_alpn), bool(legacy_ssl))
-            method = req.get_method()
-            data = req.data
+            method = auth_method if auth_guard is not None else req.get_method()
+            data = None if auth_guard is not None else req.data
+            encode_chunked = False if auth_guard is not None else req.has_header("Transfer-encoding")
             can_retry = method in ("GET", "HEAD", "OPTIONS") and data is None
 
             for attempt in range(2):
@@ -909,7 +946,7 @@ def _make_keepalive_http_handler(
                         req.selector,
                         body=data,
                         headers=headers,
-                        encode_chunked=req.has_header("Transfer-encoding"),
+                        encode_chunked=encode_chunked,
                     )
                     resp = conn.getresponse()
                 except (
@@ -1593,9 +1630,11 @@ def _make_guarded_cls(
         def checked_redirect(self, req, fp, code, msg, headers, newurl):
             joined = urllib.parse.urljoin(req.full_url, newurl)
             guard = _active_auth_guard
+            method = None
             try:
                 if guard is not None:
                     guard._check_live_or_raise()
+                    method = guard.validate_request(req)
                 authorize(joined)
                 if guard is not None and urllib.parse.urlsplit(joined).scheme.lower() != "https":
                     raise PermissionError("unauthorized_source")
@@ -1615,14 +1654,17 @@ def _make_guarded_cls(
                 )
                 req = _UrllibRequest(
                     joined,
-                    data=getattr(req, "data", None),
+                    data=None,
                     headers=clean_hdrs,
                     origin_req_host=getattr(req, "origin_req_host", None),
                     unverifiable=True,
-                    method=req.get_method(),
+                    method=method,
                 )
                 newurl = joined
-            return redirect(self, req, fp, code, msg, headers, newurl)
+            redirected = redirect(self, req, fp, code, msg, headers, newurl)
+            if guard is not None and redirected is not None:
+                guard.validate_request(redirected)
+            return redirected
 
         checked_redirect._enc_guarded = True
         RedirectHandler.redirect_request = checked_redirect
@@ -1687,6 +1729,8 @@ def _make_guarded_cls(
             target = req if isinstance(req, str) else req.url
             if auth_guard is not None:
                 auth_guard._check_live_or_raise()
+                if not isinstance(req, str):
+                    auth_guard.validate_request(req)
                 if urllib.parse.urlsplit(str(target or "")).scheme.lower() != "https":
                     raise PermissionError("unauthorized_source")
             authorize(target)

@@ -245,9 +245,10 @@ async function sourceAccessPanel() {
  for (const job of blockedJobs) {
   const box = el("section", "card spacer-top");
   const liveMatch = activeSessions.find((s) => s.status === "authorized_supported_session" && s.job_id === job.id && s.origin === job.origin);
+  const storeLabel = job.store === "failed_jobs" ? "Failed Jobs" : "Quarantine";
   box.append(
    el("strong", "", job.name || job.id),
-   el("p", "kpi-meta mono", `${job.origin || "unsupported origin"} · ${job.status_label || job.status}`)
+   el("p", "kpi-meta mono", `${storeLabel} · ${job.origin || "unsupported origin"} · ${job.status_label || job.status}`)
   );
   if (!job.allowlisted) {
    box.append(el("span", "pill crit", "unauthorized source"));
@@ -255,8 +256,8 @@ async function sourceAccessPanel() {
    box.append(
     el("span", "pill ok", "authorized supported session"),
     btn("Replay selected job", async () => {
-     if (!await confirmDialog({ title: "Replay selected job?", body: `Requeue only "${job.name || job.id}" using the bound short-lived exact-origin session?`, confirmText: "Replay Job" })) return;
-     await req("/api/settings/source-sessions/replay", { id: job.id, session_id: liveMatch.session_id, revision: job.revision });
+     if (!await confirmDialog({ title: "Replay selected job?", body: `Requeue only "${job.name || job.id}" from ${storeLabel} using the bound short-lived exact-origin session?`, confirmText: "Replay Job" })) return;
+     await req("/api/settings/source-sessions/replay", { id: job.id, store: job.store || "quarantine", session_id: liveMatch.session_id, revision: job.revision });
      toast("Selected job requeued with ephemeral session", "ok");
      card.replaceWith(await sourceAccessPanel());
     }, "btn xs primary")
@@ -280,6 +281,7 @@ async function sourceAccessPanel() {
      await req("/api/settings/source-sessions/create", {
       origin: job.origin,
       job_id: job.id,
+      store: job.store || "quarantine",
       ttl_seconds: Number(ttl.value) || 900,
       cookie_export
      });

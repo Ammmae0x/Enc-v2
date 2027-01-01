@@ -332,7 +332,7 @@ def create_app(token=""):
                     request[ACTOR], request[ROLE] = actor, role
                     if not _rbac.role_allows(role, _rbac.required_permission(request.method, request.path)):
                         raise web.HTTPForbidden()
-                    costly = any(part in request.path for part in ("bulk", "backup", "probe", "test", "upload", "rss/check", "reclaim"))
+                    costly = any(part in request.path for part in ("bulk", "backup", "probe", "test", "upload", "rss/check", "reclaim", "source-sessions"))
                     for scope, principal in (("ip", key), ("actor", actor)):
                         budgets.check((scope, costly), principal, 12 if costly else 120)
                 if handler is media.telegram:
@@ -552,7 +552,8 @@ def create_app(token=""):
 
             payload = dict(payload, audit=list(audit.rows), operations_audit=snapshot())
         if request.path == "/api/settings":
-            payload = dict(payload, config_backup=owner_request(request))
+            is_owner = owner_request(request)
+            payload = dict(payload, config_backup=is_owner, source_access_owner=is_owner)
         if request.path == "/api/overview" and request.get(RBAC_KEY):
             payload = dict(payload, can_admin=request[RBAC_KEY]["role"] in ("admin","owner"))
         raw = getattr(payload, "serialized_bytes", None)
@@ -581,9 +582,29 @@ def create_app(token=""):
             return None
         return None
 
+    def _sanitized_source_reason(record):
+        import re as _re
+
+        raw = str(record.get("reason") or "").strip()
+        cleaned = _re.sub(r"https?://\S+", "[url]", raw)
+        cleaned = " ".join(cleaned.split())[:180]
+        return cleaned or "Source authorization required"
+
+    def _source_display_name(origin):
+        if not origin:
+            return "Unsupported origin"
+        try:
+            from urllib.parse import urlsplit as _us
+
+            host = (_us(origin).hostname or "").lower().removeprefix("www.")
+            return host or "Unknown source"
+        except ValueError:
+            return "Unknown source"
+
     def _failed_jobs_snapshot(failed_list):
         import hashlib
 
+        from bot.utils.source_session_manager import AUTH_META_KEYS
         from bot.workers.auto.transcode_retry import is_source_access_blocked
 
         rows = {}
@@ -593,6 +614,12 @@ def create_app(token=""):
             if not isinstance(item, dict):
                 continue
             origin = _job_origin(item) or ""
+            qmeta = item.get("queue_meta")
+            auth_sig = (
+                ",".join(f"{k}={qmeta.get(k)!r}" for k in AUTH_META_KEYS if k in qmeta)
+                if isinstance(qmeta, dict)
+                else ""
+            )
             base_sig = (
                 f"{item.get('queue_id')}|{item.get('timestamp')}|"
                 f"{item.get('name')}|{item.get('reason')}|{item.get('err_type')}|{origin}"
@@ -600,7 +627,7 @@ def create_app(token=""):
             occ = counts.get(base_sig, 0)
             counts[base_sig] = occ + 1
             tok = "fj-" + hashlib.sha256(f"{base_sig}|{occ}".encode()).hexdigest()[:16]
-            rev_digest.update(f"{tok}:{id(item)}:{item.get('queue_id')}:{item.get('timestamp')}".encode())
+            rev_digest.update(f"{tok}:{id(item)}:{item.get('queue_id')}:{item.get('timestamp')}:{auth_sig}".encode())
             if is_source_access_blocked(item):
                 rows[tok] = item
         return rows, rev_digest.hexdigest()[:16]
@@ -644,56 +671,157 @@ def create_app(token=""):
             return web.json_response({"ok": False, "error": "forbidden"}, status=403)
         from bot.config import _bot
         from bot.utils import quarantine_utils
+        from bot.utils.batch_utils import retry_needs_batch_selection
         from bot.utils.source_session_manager import (
             STATUS_AUTH_REQUIRED,
+            STATUS_AUTHORIZED,
             STATUS_LABELS,
+            STATUS_POLICY_RESTRICTED,
             STATUS_UNAUTHORIZED_SOURCE,
+            STATUS_UNSUPPORTED,
+            SUPPORTED_METHOD,
             is_method_allowlisted,
+            is_queue_meta_auth_required,
             source_sessions,
         )
+        from bot.workers.auto.transcode import _deserialize_failed_job_record
         from bot.workers.auto.transcode_retry import is_source_access_blocked
 
         def _build():
             held = quarantine_utils.held_rows()
             q_rev = quarantine_utils.revision(held)
             failed_rows, f_rev = _failed_jobs_snapshot(getattr(_bot, "failed_jobs", None))
+            active_uids = {
+                str(m.get("file_unique_id") or "").strip()
+                for m in (getattr(_bot, "queue_meta", None) or {}).values()
+                if isinstance(m, dict) and str(m.get("file_unique_id") or "").strip()
+            }
+            active_queue = getattr(_bot, "queue", None) or {}
+            snap = source_sessions.status_snapshot(blocked_jobs=[])
+            live_by_job = {
+                (s.get("origin"), s.get("job_id")): s
+                for s in (snap.get("active_sessions") or ())
+                if s.get("status") == STATUS_AUTHORIZED
+            }
             blocked_jobs = []
+            origin_groups_map = {}
+
+            def _append_job(token, store_name, rec, rev):
+                origin = _job_origin(rec)
+                allowlisted = bool(origin and is_method_allowlisted(origin))
+                live_session = live_by_job.get((origin, token)) if origin else None
+                if not origin:
+                    state = STATUS_UNSUPPORTED
+                    legacy_status = STATUS_UNAUTHORIZED_SOURCE
+                    guidance_code = "native_export_upload"
+                    guidance_text = "Non-HTTPS or unsupported origin. Use the source's native download/export feature and upload the file directly."
+                elif not allowlisted:
+                    state = STATUS_POLICY_RESTRICTED
+                    legacy_status = STATUS_UNAUTHORIZED_SOURCE
+                    guidance_code = "allowlist_disabled" if not snap["enabled"] else "origin_not_allowlisted"
+                    guidance_text = "Source authorization is disabled for this origin. Use the source's native download/export option and upload directly, or explicitly allowlist a supported method."
+                elif live_session is not None:
+                    state = STATUS_AUTHORIZED
+                    legacy_status = STATUS_AUTHORIZED
+                    guidance_code = "test_before_replay" if live_session.get("test_status") != "verified" else "ready_to_replay"
+                    guidance_text = "Test connection with an authorized sample before replaying." if live_session.get("test_status") != "verified" else "Session verified. Ready for selective single-job replay."
+                else:
+                    state = STATUS_AUTH_REQUIRED
+                    legacy_status = STATUS_AUTH_REQUIRED
+                    guidance_code = "import_authorized_session"
+                    guidance_text = "Import an exact-origin authorized session file (owner-only, ephemeral in-memory; never share cookies or passwords in chat/logs/GitHub)."
+
+                blockers = []
+                if not origin:
+                    blockers.append("origin_unsupported")
+                elif not allowlisted:
+                    blockers.append("policy_restricted")
+                try:
+                    deser = _deserialize_failed_job_record(dict(rec))
+                    qid = deser.get("queue_id")
+                    entry = deser.get("job_entry")
+                    qmeta = deser.get("queue_meta") or {}
+                    uid = str(qmeta.get("file_unique_id") or "").strip() if isinstance(qmeta, dict) else ""
+                    is_force_dup = isinstance(qmeta, dict) and qmeta.get("force_dup") is True
+                    if qid is None or not isinstance(entry, (list, tuple)) or len(entry) < 3:
+                        blockers.append("snapshot_unavailable")
+                    elif retry_needs_batch_selection(qid, entry):
+                        blockers.append("needs_batch_selection")
+                    if qid is not None and qid in active_queue:
+                        blockers.append("already_queued")
+                    elif uid and uid in active_uids and not is_force_dup:
+                        blockers.append("duplicate_uid")
+                except Exception:  # noqa: BLE001
+                    blockers.append("snapshot_unavailable")
+                has_marker = is_queue_meta_auth_required(rec.get("queue_meta"))
+                reason = _sanitized_source_reason(rec)
+                src_name = _source_display_name(origin)
+                ts_val = rec.get("timestamp")
+                ts_int = int(ts_val) if isinstance(ts_val, (int, float)) and not isinstance(ts_val, bool) else None
+                job_row = {
+                    "id": token,
+                    "store": store_name,
+                    "name": str(rec.get("name") or "")[:120],
+                    "source_name": src_name,
+                    "origin": origin or "",
+                    "revision": rev,
+                    "status": legacy_status,
+                    "status_label": STATUS_LABELS[legacy_status],
+                    "state": state,
+                    "state_label": STATUS_LABELS[state],
+                    "allowlisted": allowlisted,
+                    "sanitized_reason": reason,
+                    "timestamp": ts_int,
+                    "has_auth_marker": has_marker,
+                    "guidance_code": guidance_code,
+                    "guidance_text": guidance_text,
+                    "eligibility": {
+                        "eligible": not blockers,
+                        "blockers": blockers,
+                    },
+                }
+                blocked_jobs.append(job_row)
+                group_key = origin or ""
+                grp = origin_groups_map.get(group_key)
+                if grp is None:
+                    grp = {
+                        "origin": group_key,
+                        "source_name": src_name,
+                        "state": state,
+                        "state_label": STATUS_LABELS[state],
+                        "blocked_count": 0,
+                        "quarantine_count": 0,
+                        "failed_jobs_count": 0,
+                        "eligible_count": 0,
+                        "sanitized_reason": reason,
+                        "supported_methods": [SUPPORTED_METHOD] if allowlisted else [],
+                        "guidance_code": guidance_code,
+                        "guidance_text": guidance_text,
+                    }
+                    origin_groups_map[group_key] = grp
+                grp["blocked_count"] += 1
+                if store_name == "quarantine":
+                    grp["quarantine_count"] += 1
+                else:
+                    grp["failed_jobs_count"] += 1
+                if not blockers:
+                    grp["eligible_count"] += 1
+                if state == STATUS_AUTHORIZED:
+                    grp["state"] = STATUS_AUTHORIZED
+                    grp["state_label"] = STATUS_LABELS[STATUS_AUTHORIZED]
+
             for qtoken, row in held.items():
                 rec = row.get("record") or {}
-                if not is_source_access_blocked(rec):
-                    continue
-                origin = _job_origin(rec)
-                allowlisted = bool(origin and is_method_allowlisted(origin))
-                st = STATUS_AUTH_REQUIRED if allowlisted else STATUS_UNAUTHORIZED_SOURCE
-                blocked_jobs.append(
-                    {
-                        "id": qtoken,
-                        "store": "quarantine",
-                        "name": str(rec.get("name") or "")[:120],
-                        "origin": origin or "",
-                        "revision": q_rev,
-                        "status": st,
-                        "status_label": STATUS_LABELS[st],
-                        "allowlisted": allowlisted,
-                    }
-                )
+                if is_source_access_blocked(rec):
+                    _append_job(qtoken, "quarantine", rec, q_rev)
             for ftoken, rec in failed_rows.items():
-                origin = _job_origin(rec)
-                allowlisted = bool(origin and is_method_allowlisted(origin))
-                st = STATUS_AUTH_REQUIRED if allowlisted else STATUS_UNAUTHORIZED_SOURCE
-                blocked_jobs.append(
-                    {
-                        "id": ftoken,
-                        "store": "failed_jobs",
-                        "name": str(rec.get("name") or "")[:120],
-                        "origin": origin or "",
-                        "revision": f_rev,
-                        "status": st,
-                        "status_label": STATUS_LABELS[st],
-                        "allowlisted": allowlisted,
-                    }
-                )
-            snap = source_sessions.status_snapshot(blocked_jobs=blocked_jobs)
+                _append_job(ftoken, "failed_jobs", rec, f_rev)
+
+            snap["blocked_jobs"] = blocked_jobs
+            snap["origin_groups"] = sorted(
+                origin_groups_map.values(),
+                key=lambda g: (-g["blocked_count"], g["origin"]),
+            )
             snap["quarantine_revision"] = q_rev
             snap["failed_jobs_revision"] = f_rev
             return snap
@@ -713,7 +841,7 @@ def create_app(token=""):
         if request.content_type != "application/json":
             return web.json_response({"ok": False, "error": "invalid_request"}, status=415)
         try:
-            raw = await request.clone(client_max_size=65536).text()
+            raw = await request.clone(client_max_size=81920).text()
             data = json.loads(raw, parse_constant=_reject_non_finite_json)
         except Exception:  # noqa: BLE001
             return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
@@ -726,18 +854,26 @@ def create_app(token=""):
         if not isinstance(job_id, str) or not job_id.strip():
             return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
         job_id = job_id.strip()
+        req_origin = data.get("origin")
+        if not isinstance(req_origin, str) or not req_origin.strip():
+            return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
         req_store = data.get("store")
         if req_store is not None and (not isinstance(req_store, str) or req_store not in ("quarantine", "failed_jobs")):
             return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
-        store_kind, _row_obj, rec, _rev = _resolve_blocked_source_row(job_id, store=req_store)
+        request[TARGET] = job_id[:64]
+        store_kind, _row_obj, rec, _rev = await asyncio.to_thread(
+            _resolve_blocked_source_row, job_id, store=req_store
+        )
         if store_kind is None or rec is None:
             return web.json_response({"ok": False, "error": "job_mismatch"}, status=409)
+        from bot.utils.source_session_profile import canonical_https_origin
+
         job_origin = _job_origin(rec)
-        if not job_origin or job_origin != str(data.get("origin") or "").strip().removesuffix(":443"):
+        if not job_origin or job_origin != canonical_https_origin(req_origin):
             return web.json_response({"ok": False, "error": "origin_mismatch"}, status=403)
         try:
             summary = source_sessions.create_session(
-                origin=data.get("origin"),
+                origin=req_origin,
                 cookie_export=data.get("cookie_export"),
                 ttl_seconds=data.get("ttl_seconds", DEFAULT_TTL_SECONDS),
                 job_id=job_id,
@@ -749,6 +885,99 @@ def create_app(token=""):
         summary["store"] = store_kind
         return web.json_response({"ok": True, "session": summary})
 
+    async def source_sessions_renew(request):
+        if not owner_request(request):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+        from bot.utils.source_session_manager import (
+            DEFAULT_TTL_SECONDS,
+            SourceSessionError,
+            source_sessions,
+        )
+
+        if request.content_type != "application/json":
+            return web.json_response({"ok": False, "error": "invalid_request"}, status=415)
+        try:
+            raw = await request.clone(client_max_size=81920).text()
+            data = json.loads(raw, parse_constant=_reject_non_finite_json)
+        except Exception:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
+        if (
+            not isinstance(data, dict)
+            or not isinstance(data.get("session_id"), str)
+            or set(data) - {"session_id", "cookie_export", "ttl_seconds"}
+        ):
+            return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
+        sid = data["session_id"].strip()
+        request[TARGET] = f"session:{sid[:8]}"
+        try:
+            summary = source_sessions.renew_session(
+                sid,
+                cookie_export=data.get("cookie_export"),
+                ttl_seconds=data.get("ttl_seconds", DEFAULT_TTL_SECONDS),
+                owner_actor=request.get(ACTOR, "owner"),
+            )
+        except SourceSessionError as exc:
+            return web.json_response({"ok": False, "error": exc.code}, status=exc.http_status)
+        return web.json_response({"ok": True, "session": summary})
+
+    async def source_sessions_test(request):
+        if not owner_request(request):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+        import time as _time
+
+        from bot.utils.source_session_manager import SourceSessionError, source_sessions
+        from bot.utils.source_session_profile import canonical_https_origin
+        from bot.utils.ytdlp_utils import extract_collection
+
+        data = await json_body(request)
+        session_id = data.get("session_id")
+        sample_url = data.get("sample_url")
+        if (
+            not isinstance(session_id, str)
+            or not isinstance(sample_url, str)
+            or not sample_url.strip()
+            or set(data) - {"session_id", "sample_url"}
+        ):
+            return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
+        sid = session_id.strip()
+        request[TARGET] = f"session:{sid[:8]}"
+        try:
+            lease = source_sessions.get_lease(sid)
+        except SourceSessionError as exc:
+            return web.json_response({"ok": False, "error": exc.code}, status=exc.http_status)
+        sample_clean = sample_url.strip()
+        if canonical_https_origin(sample_clean) != lease.origin:
+            return web.json_response({"ok": False, "error": "origin_mismatch"}, status=403)
+        t0 = _time.monotonic()
+        probe_status = "failed"
+        ok = False
+        try:
+            await extract_collection(
+                sample_clean,
+                max_items=1,
+                timeout=20.0,
+                authorized_session=lease,
+            )
+            ok = True
+            probe_status = "verified"
+        except (SourceSessionError, RuntimeError, ValueError, TimeoutError) as exc:
+            code = getattr(exc, "code", None) or str(exc).strip().lower()
+            probe_status = (
+                code
+                if code in ("auth_blocked", "session_expired", "session_revoked", "unsupported", "origin_mismatch")
+                else "failed"
+            )
+        latency_ms = max(0, int((_time.monotonic() - t0) * 1000))
+        lease.record_test_result(probe_status)
+        return web.json_response(
+            {
+                "ok": ok,
+                "status": probe_status,
+                "latency_ms": latency_ms,
+                "session": lease.summary(),
+            }
+        )
+
     async def source_sessions_revoke(request):
         if not owner_request(request):
             return web.json_response({"ok": False, "error": "forbidden"}, status=403)
@@ -757,9 +986,12 @@ def create_app(token=""):
         data = await json_body(request)
         try:
             if data.get("all") is True:
+                request[TARGET] = "all"
                 count = source_sessions.revoke(all_sessions=True)
             else:
-                count = source_sessions.revoke(data.get("session_id"))
+                sid = data.get("session_id")
+                request[TARGET] = f"session:{sid.strip()[:8]}" if isinstance(sid, str) and sid.strip() else "-"
+                count = source_sessions.revoke(sid)
         except SourceSessionError as exc:
             return web.json_response({"ok": False, "error": exc.code}, status=exc.http_status)
         return web.json_response({"ok": True, "revoked": count})
@@ -808,6 +1040,7 @@ def create_app(token=""):
             or (req_store is not None and (not isinstance(req_store, str) or req_store not in ("quarantine", "failed_jobs")))
         ):
             return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
+        request[TARGET] = target[:64]
 
         async with queue_lock, batch_lock, config_lock:
             held = quarantine_utils.held_rows()
@@ -899,7 +1132,7 @@ def create_app(token=""):
                 )
             except SourceSessionError as exc:
                 before.restore()
-                if await save2db() is False:
+                if await asyncio.shield(save2db()) is False:
                     raise RuntimeError("Could not persist authorized replay rollback") from exc
                 return web.json_response({"ok": False, "error": exc.code}, status=exc.http_status)
             if store_kind == "quarantine":
@@ -911,7 +1144,7 @@ def create_app(token=""):
                 except BaseException:
                     source_sessions.release_queue_job(qid, consume=False)
                     before.restore()
-                    if await save2db() is False:
+                    if await asyncio.shield(save2db()) is False:
                         raise RuntimeError("Could not persist authorized replay rollback")
                     raise
             else:
@@ -923,7 +1156,7 @@ def create_app(token=""):
                     _bot.failed_jobs[:] = prev_failed
                     source_sessions.release_queue_job(qid, consume=False)
                     before.restore()
-                    if await save2db() is False:
+                    if await asyncio.shield(save2db()) is False:
                         raise RuntimeError("Could not persist authorized replay rollback")
                     raise
                 from bot.workers.auto import transcode as _tc_retry
@@ -1161,6 +1394,8 @@ def create_app(token=""):
     app.router.add_get("/api/settings/source-access", source_access)
     app.router.add_get("/api/settings/source-sessions", source_sessions_status)
     app.router.add_post("/api/settings/source-sessions/create", source_sessions_create)
+    app.router.add_post("/api/settings/source-sessions/test", source_sessions_test)
+    app.router.add_post("/api/settings/source-sessions/renew", source_sessions_renew)
     app.router.add_post("/api/settings/source-sessions/revoke", source_sessions_revoke)
     app.router.add_post("/api/settings/source-sessions/replay", source_sessions_replay)
     app.router.add_get("/api/settings/backup", config_download)

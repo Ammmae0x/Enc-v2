@@ -305,11 +305,12 @@ def _build_no_alpn_ssl_context(handler, *, legacy_ssl_support=None):
     if legacy:
         ctx.options |= 4  # SSL_OP_LEGACY_SERVER_CONNECT
         ctx.set_ciphers("DEFAULT")
-    elif ssl.OPENSSL_VERSION_INFO >= (1, 1, 1) and not ssl.OPENSSL_VERSION.startswith("LibreSSL"):
-        ctx.set_ciphers(
-            "@SECLEVEL=2:ECDH+AESGCM:ECDH+CHACHA20:ECDH+AES:DHE+AES:!aNULL:!eNULL:!aDSS:!SHA1:!AESCCM"
-        )
+    elif hasattr(ssl, "TLSVersion"):
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        if ssl.OPENSSL_VERSION_INFO >= (1, 1, 1) and not ssl.OPENSSL_VERSION.startswith("LibreSSL"):
+            ctx.set_ciphers(
+                "@SECLEVEL=2:ECDH+AESGCM:ECDH+CHACHA20:ECDH+AES:DHE+AES:!aNULL:!eNULL:!aDSS:!SHA1:!AESCCM"
+            )
     client_cert = getattr(handler, "_client_cert", None) or {}
     if client_cert.get("client_certificate"):
         ctx.load_cert_chain(
@@ -509,10 +510,14 @@ class _AuthorizedTransportGuard:
         return self._revoked.is_set()
 
     def is_live(self, *, now_wall=None, now_mono=None):
+        import math
+
         if self._revoked.is_set() or self._profile is None:
             return False
         nw = time.time() if now_wall is None else float(now_wall)
         nm = time.monotonic() if now_mono is None else float(now_mono)
+        if not (math.isfinite(nw) and math.isfinite(nm)):
+            return False
         if nm < self._created_mono or nm >= self._expires_mono:
             return False
         return self._profile.is_live(now=nw)
@@ -2485,8 +2490,12 @@ def _run_download(GuardedDL, config, *, auth_guard=None):
                 emit_event(
                     "error",
                     {
-                        "code": "failed",
-                        "message": "Server returned an HTML/challenge page instead of a playable video",
+                        "code": "auth_blocked" if authorized_mode else "failed",
+                        "message": (
+                            "auth_blocked"
+                            if authorized_mode
+                            else "Server returned an HTML/challenge page instead of a playable video"
+                        ),
                     },
                 )
                 sys.exit(1)

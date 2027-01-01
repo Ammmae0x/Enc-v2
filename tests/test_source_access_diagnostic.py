@@ -25,6 +25,7 @@ def test_source_status_uses_only_readability(monkeypatch, tmp_path):
     assert source_access_status() == {
         "legacy_cookie_file": "not_configured",
         "web_login_supported": False,
+        "authorized_mode_enabled": False,
         "public_sources_only": True,
     }
     missing = tmp_path / "private-cookie-filename"
@@ -35,6 +36,9 @@ def test_source_status_uses_only_readability(monkeypatch, tmp_path):
     assert missing.read_text() == "synthetic cookie payload, do not return"
     monkeypatch.setenv("YTDLP_COOKIES_FILE", str(tmp_path))
     assert source_access_status()["legacy_cookie_file"] == "unavailable"
+    monkeypatch.setenv("YTDLP_AUTHORIZED_SOURCE_METHODS", "exact_origin_cookie@https://media.example")
+    assert source_access_status()["authorized_mode_enabled"] is True
+    assert source_access_status()["public_sources_only"] is False
 
 
 async def test_owner_source_access_never_reveals_paths_or_values(
@@ -54,6 +58,7 @@ async def test_owner_source_access_never_reveals_paths_or_values(
     assert await reply.json() == {
         "legacy_cookie_file": "readable",
         "web_login_supported": False,
+        "authorized_mode_enabled": False,
         "public_sources_only": True,
     }
 

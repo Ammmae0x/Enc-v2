@@ -177,31 +177,101 @@ function openConfigBackup() {
  dialog.append(exportButton, field("Configuration JSON", upload), preview, diff);
 }
 
-function sourceAccessSummary(blockedJobs, enabled) {
- const summary = el("section", "card spacer-top");
+function sourceAccessSummary(blockedJobs, enabled, originGroups) {
+ const summary = el("section", "sa-section spacer-top");
  const groups = new Map();
  for (const job of blockedJobs) {
   const origin = job.origin || "Unsupported or missing HTTPS origin";
-  const prior = groups.get(origin) || {total: 0, allowed: 0};
+  const prior = groups.get(origin) || { total: 0, allowed: 0, quarantine: 0, failed: 0, reason: "", guidance: "" };
   prior.total += 1;
   if (enabled && job.allowlisted === true) prior.allowed += 1;
+  if (job.store === "failed_jobs") prior.failed += 1;
+  else prior.quarantine += 1;
+  if (!prior.reason && job.sanitized_reason) prior.reason = String(job.sanitized_reason);
+  if (!prior.guidance && job.guidance_text) prior.guidance = String(job.guidance_text);
   groups.set(origin, prior);
  }
- summary.append(el("h3", "", "Source access review"), el("p", "kpi-meta", `${blockedJobs.length} blocked job(s) across ${groups.size} origin group(s). Nothing is automatically retried.`));
+ if (Array.isArray(originGroups)) {
+  for (const g of originGroups) {
+   const key = g?.origin || "Unsupported or missing HTTPS origin";
+   const prior = groups.get(key);
+   if (prior) {
+    if (!prior.reason && g.sanitized_reason) prior.reason = String(g.sanitized_reason);
+    if (!prior.guidance && g.guidance_text) prior.guidance = String(g.guidance_text);
+   }
+  }
+ }
+ summary.append(
+  el("h3", "", "Source access review"),
+  el("p", "kpi-meta", `${blockedJobs.length} blocked job(s) across ${groups.size} origin group(s). Nothing is automatically retried.`)
+ );
  for (const [origin, counts] of [...groups].sort((a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0]))) {
-  const row = el("div", "cell-actions");
+  const card = el("div", "sa-origin-card");
+  const row = el("div", "sa-badges");
   row.append(
    el("span", "mono", origin),
    el("span", "pill", `${counts.total} blocked`),
    el("span", counts.allowed ? "pill warn" : "pill crit", counts.allowed ? `${counts.allowed} eligible for owner review` : "Not allowlisted")
   );
-  summary.append(row);
+  card.append(row);
+  if (counts.reason) card.append(el("p", "sa-reason", `Reason: ${counts.reason}`));
+  if (counts.guidance) card.append(el("p", "sa-guidance", counts.guidance));
+  summary.append(card);
  }
  return summary;
 }
 
+const SA_STATE_META = {
+ public_access: { label: "Public access", cls: "pill ok" },
+ authorization_required: { label: "Login required", cls: "pill warn" },
+ authorized_supported_session: { label: "Session active", cls: "pill ok" },
+ expired: { label: "Expired", cls: "pill warn" },
+ revoked: { label: "Revoked", cls: "pill warn" },
+ unsupported: { label: "Unsupported", cls: "pill crit" },
+ policy_restricted: { label: "Policy restricted", cls: "pill crit" },
+ unauthorized_source: { label: "Policy restricted", cls: "pill crit" }
+};
+const SA_BLOCKER_LABELS = {
+ already_queued: "Already queued",
+ duplicate_uid: "Duplicate file ID",
+ needs_batch_selection: "Needs batch selection",
+ snapshot_unavailable: "Snapshot unavailable",
+ origin_unsupported: "Origin unsupported",
+ policy_restricted: "Policy restricted"
+};
+const SA_TEST_LABELS = {
+ verified: { label: "Verified", cls: "pill ok" },
+ untested: { label: "Untested", cls: "pill warn" },
+ auth_blocked: { label: "Auth blocked", cls: "pill crit" },
+ session_expired: { label: "Expired", cls: "pill warn" },
+ session_revoked: { label: "Revoked", cls: "pill warn" },
+ unsupported: { label: "Unsupported", cls: "pill crit" },
+ failed: { label: "Test failed", cls: "pill crit" }
+};
+
+function saField(labelText, control) {
+ const node = field(labelText, control);
+ if (node && node.classList && typeof node.classList.add === "function") node.classList.add("sa-field");
+ return node;
+}
+
+function saFormatExpiry(expiresAt) {
+ const ts = Number(expiresAt);
+ if (!Number.isFinite(ts) || ts <= 0) return "";
+ const rem = Math.max(0, Math.round(ts - Date.now() / 1000));
+ if (rem <= 0) return "expired";
+ if (rem < 60) return `expires in ${rem}s`;
+ return `expires in ${Math.ceil(rem / 60)}m`;
+}
+
 async function sourceAccessPanel() {
- const card = el("section", "card");
+ const card = el("section", "card sa-panel");
+ const refreshInto = async () => {
+  const parent = card.parentNode;
+  if (parent && parent.open === false) return;
+  const fresh = await sourceAccessPanel();
+  card.replaceWith(fresh);
+ };
  const snap = await req("/api/settings/source-access");
  const statuses = {
   readable: "Legacy deployment cookie file: readable (validity and site access not verified).",
@@ -211,31 +281,31 @@ async function sourceAccessPanel() {
  card.append(
   el("h2", "", "Source access"),
   el("p", "kpi-meta", statuses[snap.legacy_cookie_file] || "Legacy configuration status unavailable."),
-  el("p", "", "The bot supports public, non-paywalled media. Signing in to this dashboard is separate from signing in to a source website. Passwords are never requested or accepted here."),
+  el("p", "", "The bot supports public, non-paywalled media by default. Signing in to this dashboard is separate from signing in to a source website. Never share passwords or cookies in chat, logs, GitHub, or bot configuration."),
  );
  let sessSnap = null;
  try {
   sessSnap = await req("/api/settings/source-sessions");
- } catch (_) {
-  card.append(el("p", "kpi-meta", "Authorized source session status unavailable."));
+ } catch (err) {
+  const code = err?.status ? ` (HTTP ${err.status})` : "";
+  card.append(el("p", "kpi-meta", `Authorized source session status unavailable${code}.`));
   return card;
  }
- const badgeClass = {
-  authorized_supported_session: "pill ok",
-  authorization_required: "pill warn",
-  expired: "pill warn",
-  unauthorized_source: "pill crit"
- }[sessSnap.status] || "pill";
- const statusRow = el("div", "cell-actions");
  const enabled = sessSnap.enabled === true;
+ const meta = SA_STATE_META[sessSnap.status] || { label: sessSnap.status_label || "Policy restricted", cls: "pill warn" };
+ const statusRow = el("div", "sa-badges");
  const blockedJobs = Array.isArray(sessSnap.blocked_jobs) ? sessSnap.blocked_jobs.filter(job => job && typeof job === "object") : [];
- statusRow.append(el("span", enabled ? badgeClass : "pill warn", enabled ? (sessSnap.status_label || "unauthorized source") : "Not configured"));
+ const originGroups = Array.isArray(sessSnap.origin_groups) ? sessSnap.origin_groups : null;
+ statusRow.append(el("span", enabled ? meta.cls : "pill warn", enabled ? (sessSnap.status_label || meta.label) : "Not configured"));
+ if (enabled && typeof sessSnap.active_count === "number") {
+  statusRow.append(el("span", "pill", `${sessSnap.active_count}/${sessSnap.max_sessions || 16} active`));
+ }
  if (!enabled) {
   card.append(
    statusRow,
-   el("p", "kpi-meta", "No allowlisted supported source method is configured. Authorized session execution is disabled by default; do not paste cookies, tokens, or passwords into queue links, settings, logs, or backups."),
-   el("p", "", "For media you are authorized to process, obtain it through the source’s supported download options and upload the file directly."),
-   sourceAccessSummary(blockedJobs, false)
+   el("p", "sa-note-banner", "No allowlisted supported source method is configured. Authorized session execution is disabled by default; do not paste cookies, tokens, or passwords into queue links, settings, logs, GitHub, or backups."),
+   el("p", "sa-guidance", "For media you are authorized to process, use the source's native download/export option and upload the file directly."),
+   sourceAccessSummary(blockedJobs, false, originGroups)
   );
   return card;
  }
@@ -243,78 +313,210 @@ async function sourceAccessPanel() {
   statusRow,
   el("p", "kpi-meta", `Allowlisted exact HTTPS origins: ${(sessSnap.allowlisted_origins || []).join(", ") || "none"} · max TTL ${sessSnap.max_ttl_seconds || 3600}s · ephemeral in-memory only (never saved to queue, logs, or backups).`)
  );
- const activeSessions = Array.isArray(sessSnap.sessions) ? sessSnap.sessions : [];
+ const allSessions = Array.isArray(sessSnap.sessions) ? sessSnap.sessions : [];
+ const activeSessions = Array.isArray(sessSnap.active_sessions)
+  ? sessSnap.active_sessions
+  : allSessions.filter(s => s && s.status === "authorized_supported_session");
+ const recentEvents = Array.isArray(sessSnap.recent_events)
+  ? sessSnap.recent_events
+  : allSessions.filter(s => s && s.status !== "authorized_supported_session");
+
  if (activeSessions.length) {
-  const list = el("div", "spacer-top");
+  const list = el("div", "sa-section spacer-top");
+  const head = el("div", "sa-row-head");
+  head.append(el("h3", "", "Active sessions"));
+  if (activeSessions.length > 1) {
+   head.append(btn("Revoke all", async () => {
+    if (!await confirmDialog({ title: "Revoke all active sessions?", body: "Immediately invalidate all in-memory authorized source sessions and terminate any active authorized worker.", confirmText: "Revoke All" })) return;
+    await req("/api/settings/source-sessions/revoke", { all: true });
+    toast("All authorized sessions revoked", "ok");
+    await refreshInto();
+   }, "btn xs danger"));
+  }
+  list.append(head);
   for (const s of activeSessions) {
-   const row = el("div", "cell-actions");
-   row.append(
-    el("span", s.status === "authorized_supported_session" ? "pill ok" : "pill warn", s.status_label || s.status),
+   const row = el("div", "sa-session-row");
+   const top = el("div", "sa-row-head");
+   const badges = el("div", "sa-badges");
+   const sMeta = SA_STATE_META[s.status] || { label: s.status_label || s.status, cls: "pill warn" };
+   badges.append(
+    el("span", sMeta.cls, s.status_label || sMeta.label),
     el("span", "mono", `${s.origin} · job ${s.job_id}`)
    );
+   const tMeta = SA_TEST_LABELS[s.test_status || "untested"] || SA_TEST_LABELS.untested;
+   badges.append(el("span", tMeta.cls, tMeta.label));
+   const expText = saFormatExpiry(s.expires_at);
+   if (expText) badges.append(el("span", "pill", expText));
+   top.append(badges);
+   const actions = el("div", "sa-actions");
    if (s.status === "authorized_supported_session") {
-    row.append(btn("Revoke", async () => {
+    actions.append(btn("Revoke", async () => {
+     if (typeof confirmDialog === "function") {
+      const ok = await confirmDialog({ title: "Revoke session?", body: "Immediately invalidate this in-memory session and terminate any worker using it.", confirmText: "Revoke" });
+      if (!ok) return;
+     }
      await req("/api/settings/source-sessions/revoke", { session_id: s.session_id });
-     toast("Authorized session revoked", "ok");
-     card.replaceWith(await sourceAccessPanel());
+     if (typeof toast === "function") toast("Authorized session revoked", "ok");
+     await refreshInto();
     }, "btn xs danger"));
+   }
+   top.append(actions);
+   row.append(top);
+   if (s.status === "authorized_supported_session") {
+    const sampleInput = el("input");
+    sampleInput.type = "url";
+    sampleInput.placeholder = `${s.origin}/authorized-sample`;
+    const testRow = el("div", "sa-actions");
+    testRow.append(
+     sampleInput,
+     btn("Test connection", async () => {
+      const sample_url = String(sampleInput.value || "").trim();
+      if (!sample_url) throw new Error("Enter an authorized sample HTTPS URL on the exact same origin.");
+      const res = await req("/api/settings/source-sessions/test", { session_id: s.session_id, sample_url });
+      if (typeof toast === "function") toast(res.ok ? `Connection verified (${res.latency_ms}ms)` : `Test returned: ${res.status}`, res.ok ? "ok" : "warn");
+      await refreshInto();
+     }, "btn xs")
+    );
+    row.append(saField("Authorized sample URL (verify before replay)", testRow));
+
+    const renewPicker = el("input");
+    renewPicker.type = "file";
+    renewPicker.accept = ".txt,text/plain";
+    const renewTtl = el("input");
+    renewTtl.type = "number";
+    renewTtl.min = "1";
+    renewTtl.step = "1";
+    renewTtl.max = String(sessSnap.max_ttl_seconds || 3600);
+    renewTtl.value = "900";
+    const renewActions = el("div", "sa-actions");
+    renewActions.append(
+     renewPicker,
+     renewTtl,
+     btn("Renew session", async () => {
+      const file = renewPicker.files && renewPicker.files[0];
+      const maxBytes = sessSnap.max_profile_bytes || 32768;
+      if (!file || file.size <= 0 || file.size > maxBytes) {
+       renewPicker.value = "";
+       throw new Error("Choose a non-empty cookie export up to 32 KiB.");
+      }
+      const ttlVal = Number(renewTtl.value);
+      if (!Number.isInteger(ttlVal) || ttlVal <= 0 || ttlVal > (sessSnap.max_ttl_seconds || 3600)) {
+       throw new Error("Enter a positive integer lifetime within the allowed maximum.");
+      }
+      try {
+       const cookie_export = await file.text();
+       await req("/api/settings/source-sessions/renew", { session_id: s.session_id, ttl_seconds: ttlVal, cookie_export });
+       if (typeof toast === "function") toast("Session renewed", "ok");
+       await refreshInto();
+      } finally {
+       renewPicker.value = "";
+      }
+     }, "btn xs")
+    );
+    row.append(saField("Renew with refreshed exact-origin cookie file", renewActions));
    }
    list.append(row);
   }
   card.append(list);
  }
- card.append(sourceAccessSummary(blockedJobs, enabled));
+
+ if (recentEvents.length) {
+  const hist = el("div", "sa-section spacer-top");
+  hist.append(el("h3", "", "Recent expired / revoked events"));
+  for (const s of recentEvents.slice(0, 6)) {
+   const sMeta = SA_STATE_META[s.status] || { label: s.status_label || s.status, cls: "pill warn" };
+   const row = el("div", "sa-badges");
+   row.append(el("span", sMeta.cls, s.status_label || sMeta.label), el("span", "mono", `${s.origin} · job ${s.job_id}`));
+   hist.append(row);
+  }
+  card.append(hist);
+ }
+
+ card.append(sourceAccessSummary(blockedJobs, enabled, originGroups));
  if (!blockedJobs.length) {
   card.append(el("p", "kpi-meta", "No source-access blocked jobs awaiting selective replay."));
   return card;
  }
+
  for (const job of blockedJobs) {
-  const box = el("section", "card spacer-top");
-  const liveMatch = activeSessions.find((s) => s.status === "authorized_supported_session" && s.job_id === job.id && s.origin === job.origin);
+  const box = el("section", "sa-job-card spacer-top");
+  const liveMatch = activeSessions.find(s => s.status === "authorized_supported_session" && s.job_id === job.id && s.origin === job.origin);
   const storeLabel = job.store === "failed_jobs" ? "Failed Jobs" : "Quarantine";
   const jobLabel = DASHBOARD_PRIVACY.dashboard_hide_filenames ? "File name hidden" : (job.name || job.id);
+  const jMeta = SA_STATE_META[job.state || job.status] || { label: job.state_label || job.status_label || job.status, cls: "pill warn" };
+  const head = el("div", "sa-row-head");
+  head.append(el("strong", "", jobLabel), el("span", jMeta.cls, jMeta.label));
   box.append(
-   el("strong", "", jobLabel),
+   head,
    el("p", "kpi-meta mono", `${storeLabel} · ${job.origin || "unsupported origin"} · ${job.status_label || job.status}`)
   );
+  if (job.sanitized_reason) box.append(el("p", "sa-reason", job.sanitized_reason));
+  const blockers = Array.isArray(job.eligibility?.blockers) ? job.eligibility.blockers : [];
+  if (blockers.length) {
+   const bRow = el("div", "sa-badges");
+   for (const b of blockers) {
+    bRow.append(el("span", "pill warn", SA_BLOCKER_LABELS[b] || b));
+   }
+   box.append(bRow);
+  }
   if (!job.allowlisted) {
-   box.append(el("span", "pill crit", "unauthorized source"));
-  } else if (liveMatch) {
    box.append(
-    el("span", "pill ok", "authorized supported session"),
-    btn("Replay selected job", async () => {
-     if (!await confirmDialog({ title: "Replay selected job?", body: `Requeue only "${jobLabel}" from ${storeLabel} using the bound short-lived exact-origin session?`, confirmText: "Replay Job" })) return;
-     await req("/api/settings/source-sessions/replay", { id: job.id, store: job.store || "quarantine", session_id: liveMatch.session_id, revision: job.revision });
-     toast("Selected job requeued with ephemeral session", "ok");
-     card.replaceWith(await sourceAccessPanel());
-    }, "btn xs primary")
+    el("span", "pill crit", "unauthorized source"),
+    el("p", "sa-guidance", job.guidance_text || "Use the source's native download/export feature and upload the file directly.")
    );
+  } else if (liveMatch) {
+   const actions = el("div", "sa-actions");
+   actions.append(el("span", "pill ok", "authorized supported session"));
+   if (liveMatch.test_status !== "verified") {
+    actions.append(el("span", "pill warn", "Test connection recommended"));
+   }
+   actions.append(btn("Replay selected job", async () => {
+    const blockedMsg = blockers.length ? ` Blockers detected: ${blockers.map(b => SA_BLOCKER_LABELS[b] || b).join(", ")}.` : "";
+    if (!await confirmDialog({ title: "Replay selected job?", body: `Requeue only "${jobLabel}" from ${storeLabel} using the bound short-lived exact-origin session?${blockedMsg}`, confirmText: "Replay Job" })) return;
+    await req("/api/settings/source-sessions/replay", { id: job.id, store: job.store || "quarantine", session_id: liveMatch.session_id, revision: job.revision });
+    toast("Selected job requeued with ephemeral session", "ok");
+    await refreshInto();
+   }, "btn xs primary"));
+   box.append(actions);
   } else {
    const picker = el("input");
    picker.type = "file";
-   picker.accept = ".txt";
+   picker.accept = ".txt,text/plain";
    const ttl = el("input");
    ttl.type = "number";
-   ttl.min = "60";
+   ttl.min = "1";
+   ttl.step = "1";
    ttl.max = String(sessSnap.max_ttl_seconds || 3600);
    ttl.value = "900";
    box.append(
-    field("Exact-origin Netscape cookie file (host-only, Secure, ≤32 KiB)", picker),
-    field("Lifetime (seconds)", ttl),
+    el("p", "sa-guidance", "Import an exact-origin Netscape cookie file (owner-only, in-memory). Official account OAuth is not supported for this origin."),
+    saField("Exact-origin Netscape cookie file (host-only, Secure, ≤32 KiB)", picker),
+    saField("Lifetime (seconds)", ttl),
     btn("Authorize selected job", async () => {
-     const file = picker.files[0];
-     if (!file || file.size > (sessSnap.max_profile_bytes || 32768)) throw new Error("Choose a valid cookie file up to 32 KiB.");
-     const cookie_export = await file.text();
-     await req("/api/settings/source-sessions/create", {
-      origin: job.origin,
-      job_id: job.id,
-      store: job.store || "quarantine",
-      ttl_seconds: Number(ttl.value) || 900,
-      cookie_export
-     });
-     picker.value = "";
-     toast("Ephemeral session authorized", "ok");
-     card.replaceWith(await sourceAccessPanel());
+     const file = picker.files && picker.files[0];
+     const maxBytes = sessSnap.max_profile_bytes || 32768;
+     if (!file || file.size <= 0 || file.size > maxBytes) {
+      picker.value = "";
+      throw new Error("Choose a non-empty valid cookie file up to 32 KiB.");
+     }
+     const ttlVal = Number(ttl.value);
+     if (!Number.isInteger(ttlVal) || ttlVal <= 0 || ttlVal > (sessSnap.max_ttl_seconds || 3600)) {
+      throw new Error("Enter a positive integer lifetime in seconds.");
+     }
+     try {
+      const cookie_export = await file.text();
+      await req("/api/settings/source-sessions/create", {
+       origin: job.origin,
+       job_id: job.id,
+       store: job.store || "quarantine",
+       ttl_seconds: ttlVal,
+       cookie_export
+      });
+      toast("Ephemeral session authorized", "ok");
+      await refreshInto();
+     } finally {
+      picker.value = "";
+     }
     }, "btn xs primary")
    );
   }
@@ -335,7 +537,7 @@ function renderSettings(d, focusCategory = null) {
    dlg.append(await apiKeysPanel());
   }, "btn sm ghost")
  );
- if (d.config_backup === true) {
+ if (d.source_access_owner === true || d.config_backup === true) {
   $("view-actions").append(btn("Source Access", async () => {
    const dlg = studio("Source Access");
    dlg.append(await sourceAccessPanel());

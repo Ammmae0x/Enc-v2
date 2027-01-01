@@ -685,10 +685,10 @@ def test_owner_rbac_csrf_and_selective_replay_endpoints(monkeypatch):
                     )
                 assert exc.value.code == "session_revoked"
 
-            # Status reports expired after revocation
+            # Status reports revoked after explicit revocation
             st_after = await (await c.get("/api/settings/source-sessions", headers=AUTH)).json()
-            assert st_after["status"] == "expired"
-            assert st_after["status_label"] == "expired"
+            assert st_after["status"] == "revoked"
+            assert st_after["status_label"] == "revoked"
             assert COOKIE_VAL not in json.dumps(st_after)
 
             # Bounded session count enforced

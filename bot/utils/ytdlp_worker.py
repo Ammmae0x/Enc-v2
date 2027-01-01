@@ -1627,7 +1627,11 @@ def _make_guarded_cls(
         checked_redirect._enc_guarded = True
         RedirectHandler.redirect_request = checked_redirect
 
-    safe_urllib_rh = _make_no_alpn_urllib_rh(UrllibRH, auth_guard=auth_guard)
+    safe_urllib_rh = (
+        _make_no_alpn_urllib_rh(UrllibRH, auth_guard=auth_guard)
+        if auth_guard is not None
+        else _make_no_alpn_urllib_rh(UrllibRH)
+    )
     if auth_guard is not None:
         filehost_mod = pornhub_mod = adapters_mod = None
         source_cover = False

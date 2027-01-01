@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import datetime
 import http.server
 import json
+import shutil
 import ssl
+import subprocess
 import threading
 import time
 import urllib.request
@@ -15,10 +16,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509.oid import NameOID
 from yt_dlp import YoutubeDL
 from yt_dlp.networking import Request
 from yt_dlp.networking._urllib import RedirectHandler, UrllibRH
@@ -56,47 +53,48 @@ def _netscape(
 
 
 def _generate_ca_and_leaf(tmp_path: Path, sans: list[str]) -> tuple[Path, Path, Path]:
-    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "EncTestCA")])
-    now = datetime.datetime.now(datetime.UTC)
-    ca_cert = (
-        x509.CertificateBuilder()
-        .subject_name(ca_name)
-        .issuer_name(ca_name)
-        .public_key(ca_key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - datetime.timedelta(minutes=5))
-        .not_valid_after(now + datetime.timedelta(hours=1))
-        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
-        .sign(ca_key, hashes.SHA256())
-    )
-    leaf_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    leaf_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, sans[0])])
-    leaf_cert = (
-        x509.CertificateBuilder()
-        .subject_name(leaf_name)
-        .issuer_name(ca_name)
-        .public_key(leaf_key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - datetime.timedelta(minutes=5))
-        .not_valid_after(now + datetime.timedelta(hours=1))
-        .add_extension(
-            x509.SubjectAlternativeName([x509.DNSName(h) for h in sans]),
-            critical=False,
-        )
-        .sign(ca_key, hashes.SHA256())
-    )
+    openssl = shutil.which("openssl")
+    assert openssl is not None, "openssl CLI required for synthetic TLS tests"
+    ca_key = tmp_path / "ca.key"
     ca_file = tmp_path / "ca.pem"
-    cert_file = tmp_path / "cert.pem"
     key_file = tmp_path / "key.pem"
-    ca_file.write_bytes(ca_cert.public_bytes(serialization.Encoding.PEM))
-    cert_file.write_bytes(leaf_cert.public_bytes(serialization.Encoding.PEM))
-    key_file.write_bytes(
-        leaf_key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.TraditionalOpenSSL,
-            serialization.NoEncryption(),
-        )
+    csr_file = tmp_path / "leaf.csr"
+    cert_file = tmp_path / "cert.pem"
+    ext_file = tmp_path / "ext.cnf"
+    san_csv = ",".join(f"DNS:{host}" for host in sans)
+    ext_file.write_text(
+        f"subjectAltName={san_csv}\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\n",
+        encoding="ascii",
+    )
+    subprocess.run(
+        [
+            openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-keyout", str(ca_key), "-out", str(ca_file),
+            "-days", "1", "-subj", "/CN=EncTestCA",
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    subprocess.run(
+        [
+            openssl, "req", "-newkey", "rsa:2048", "-nodes",
+            "-keyout", str(key_file), "-out", str(csr_file),
+            "-subj", f"/CN={sans[0]}",
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    subprocess.run(
+        [
+            openssl, "x509", "-req", "-in", str(csr_file),
+            "-CA", str(ca_file), "-CAkey", str(ca_key), "-CAcreateserial",
+            "-out", str(cert_file), "-days", "1", "-extfile", str(ext_file),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     return ca_file, cert_file, key_file
 

@@ -1218,6 +1218,77 @@ paths:
           description: Authentication required
         "403":
           description: Owner access required
+  /api/settings/source-sessions:
+    get:
+      tags: [settings]
+      summary: Read ephemeral authorized source session status as the owner
+      description: Returns redacted allowlist status, enum status labels, and eligible blocked jobs. Never exposes cookies, tokens, headers, or paths.
+      responses:
+        "200":
+          description: OK
+        "401":
+          description: Authentication required
+        "403":
+          description: Owner access required
+  /api/settings/source-sessions/create:
+    post:
+      tags: [settings]
+      summary: Create a bounded in-memory exact-origin session for one blocked job (owner + CSRF)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: OK
+        "400":
+          description: Invalid profile or request
+        "403":
+          description: Unauthorized source, origin mismatch, or forbidden
+        "409":
+          description: Job mismatch
+        "429":
+          description: Session limit reached
+  /api/settings/source-sessions/revoke:
+    post:
+      tags: [settings]
+      summary: Revoke one or all ephemeral authorized source sessions and terminate bound workers (owner + CSRF)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: OK
+        "400":
+          description: Invalid request
+        "403":
+          description: Owner access required
+  /api/settings/source-sessions/replay:
+    post:
+      tags: [settings]
+      summary: Selectively replay one blocked job bound to a live exact-origin session (owner + CSRF)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: OK
+        "400":
+          description: Invalid request
+        "403":
+          description: Owner access required or expired/revoked session
+        "409":
+          description: Replay unavailable or revision conflict
+        "503":
+          description: Persistence unavailable
   /api/settings/backup:
     get:
       summary: Download a portable configuration snapshot as the owner

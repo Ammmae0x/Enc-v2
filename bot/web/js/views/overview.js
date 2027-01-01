@@ -166,7 +166,22 @@ function renderOverview(d) {
  const mCard = el("article", "card");
  const mHead = el("div", "card-label"); mHead.append(el("span", "", "Container Memory"), el("span", "pill", d.memory?.source || (ramPct == null ? "unavailable" : "ram")));
  const mBody = el("div", "kpi-body"), mTxt = el("div");
- mTxt.append(el("div", "kpi-val num", d.memory?.used_bytes == null && ramPct == null ? "Memory usage unavailable" : fmtBytes(d.memory?.used_bytes)), el("div", "kpi-meta num", `of ${fmtBytes(d.memory?.limit_bytes)} · ${fmtBytes(d.memory?.free_bytes)} free`));
+ const memory = d.memory;
+ const raw = memory?.raw_used_bytes, limit = memory?.limit_bytes, working = memory?.used_bytes;
+ // Railway and the kernel charge file cache to memory.current; the main
+ // dashboard gauge instead subtracts inactive_file. Keep both observations
+ // visible, without treating reclaimable cache as guaranteed free capacity.
+ const measuredCgroup = memory?.explicit_limit === true && ["cgroup_v1", "cgroup_v2"].includes(memory.source)
+  && Number.isFinite(raw) && Number.isFinite(limit) && Number.isFinite(working)
+  && raw >= working && working >= 0 && limit > 0;
+ mTxt.append(el("div", "kpi-val num", working == null && ramPct == null ? "Memory usage unavailable" : fmtBytes(working)),
+  el("div", "kpi-meta num", measuredCgroup
+   ? `Working set (cache-adjusted) · of ${fmtBytes(limit)}`
+   : `of ${fmtBytes(limit)} · ${fmtBytes(memory?.free_bytes)} free`));
+ if (measuredCgroup) {
+  mTxt.append(el("div", "kpi-meta num", `Raw cgroup charge: ${fmtBytes(raw)} (${(raw / limit * 100).toFixed(1)}%)`),
+   el("div", "kpi-meta num", `Raw limit margin: ${fmtBytes(Math.max(0, limit - raw))}`));
+ }
  mBody.append(svgGauge(ramPct), mTxt);
  mCard.append(mHead, mBody);
  if (ramPct != null) mCard.append(svgSpark(S.ramRing, ramPct));

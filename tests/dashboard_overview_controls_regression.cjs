@@ -140,6 +140,23 @@ env.draw({...overview,disk:{pct:null,used_bytes:0,limit_bytes:100}});
 const recovered=walk(root).find(n=>n.text==="Disk Space").parent;
 assert.ok(walk(recovered).some(n=>n.tag==="svg"&&n.value===0));
 assert.ok(walk(recovered).some(n=>n.text==="100 free"));
+// Cgroup charge can include inactive cache while the working-set gauge excludes it.
+env.draw({...overview,memory:{source:"cgroup_v2",explicit_limit:true,pct:64.1,used_bytes:641,raw_used_bytes:884,limit_bytes:1000,free_bytes:359}});
+const rawCard=walk(root).find(n=>n.text==="Container Memory").parent.parent;
+assert.ok(walk(rawCard).some(n=>n.tag==="svg"&&n.value===64.1));
+assert.ok(walk(rawCard).some(n=>n.text==="Working set (cache-adjusted) · of 1000"));
+assert.ok(walk(rawCard).some(n=>n.text==="Raw cgroup charge: 884 (88.4%)"));
+assert.ok(walk(rawCard).some(n=>n.text==="Raw limit margin: 116"));
+// A missing cap, malformed raw bytes, or host fallback must not invent a margin.
+for (const memory of [
+ {source:"cgroup_v2",explicit_limit:false,pct:64.1,used_bytes:641,raw_used_bytes:884,limit_bytes:1000},
+ {source:"cgroup_v2",explicit_limit:true,pct:64.1,used_bytes:641,raw_used_bytes:null,limit_bytes:1000},
+ {source:"host",explicit_limit:true,pct:64.1,used_bytes:641,raw_used_bytes:884,limit_bytes:1000},
+ {source:"cgroup_v2",explicit_limit:true,pct:64.1,used_bytes:641,raw_used_bytes:600,limit_bytes:1000},
+]) {
+ env.draw({...overview,memory});
+ assert.ok(!walk(root).some(n=>n.text.startsWith("Raw limit margin:")));
+}
 // A missing RAM snapshot must not be plotted as a sudden 0% measurement.
 env.draw({...overview,memory:{pct:97,used_bytes:97,limit_bytes:100,free_bytes:3}});
 env.draw({...overview,memory:{pct:null,used_bytes:null,limit_bytes:null,free_bytes:null}});

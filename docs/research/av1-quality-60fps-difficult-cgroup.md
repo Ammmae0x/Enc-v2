@@ -60,3 +60,7 @@ Peak per-child RSS in the 4s matrix ranged up to `443,088 KiB` for SVT-AV1 encod
 3. **Co-resident Railway memory not yet tested**: Docker endurance measured FFmpeg alone (`~443 MB` peak cgroup). Full bot + download buffer + aiohttp + `libvmaf` co-residency under a live Railway 1 GB cgroup has not been validated.
 4. **Natural-video holdouts required**: All 6 clips are synthetic; independent lawful natural 24/25/30/60fps, dark/grainy, and HDR10 holdouts are needed before expanding even report-only options.
 5. **No runtime changes in this PR**: Only report artifacts and a CI-safe integrity test (`tests/test_av1_pr3_research_report.py`) are added.
+
+## Complementary native-25fps evidence
+
+The separate [dark-gradient/fine-grid Q38.5 report](av1-retention-native25-q385-dark-gradient.md) (#1224/#1225) passed its exact narrower native H.264 1080p25 MP4 sample against Q26/LA14, saving 45.21% complete file bytes. Its one-worker metric replay reproduced 34/34 report fields with 27.15% lower local child peak RSS, but elapsed 201.854 s out of 210 s. These are complementary synthetic holdouts and not a reason to broaden the HDR/60fps result, change production defaults, or lower memory-admission safety margins.

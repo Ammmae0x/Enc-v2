@@ -98,7 +98,7 @@ def test_packet_proof_fails_closed(mode):
         parse_mp4_packet_bytes(json.dumps({"packets": packets}), file_bytes=400)
 
 
-@pytest.mark.parametrize("value,fps,source", [("auto", 30, "h264-8bit"), ("mp4", 25, "h264-8bit"),
+@pytest.mark.parametrize("value,fps,source", [("auto", 30, "h264-8bit"), ("mp4", 25, "hevc10"),
                                                 ("mp4", 24, "h264-8bit"), ("mp4", 30, "hevc10"), (True, 30, "h264-8bit")])
 def test_mp4_container_is_explicit_and_source_scoped(value, fps, source):
     with pytest.raises(ValueError):
@@ -124,7 +124,8 @@ def test_exact_native_hevc10_24fps_clock_and_private_stage_decoder():
 
 
 @pytest.mark.parametrize("fps,source,offset,flag", [
-    (30, "h264-8bit", None, True), (24, "hevc10", 0, True), (24, "hevc10", None, 1),
+    (30, "h264-8bit", None, True), (25, "h264-8bit", None, True),
+    (24, "hevc10", 0, True), (24, "hevc10", None, 1),
 ])
 def test_mp4_extra_decoder_only_for_private_native10_stage(fps, source, offset, flag):
     with pytest.raises(ValueError):
@@ -137,3 +138,31 @@ def test_mp4_24fps_packet_witness_requires_96_packets():
     with pytest.raises(ValueError):
         parse_mp4_packet_bytes(json.dumps({"packets": [{"size": 3} for _ in range(120)]}),
                                fps=24, source_profile="hevc10", file_bytes=500)
+
+
+def test_exact_native_h264_25fps_clock_and_packet_count():
+    raw = _probe(frames=100)
+    for i, row in enumerate(raw["frames"]):
+        row["best_effort_timestamp"] = i * 3600
+    profile, points = parse_mp4_clock_witness(json.dumps(raw), fps=25)
+    assert profile["pix_fmt"] == "yuv420p"
+    assert points == tuple(Fraction(i, 25) for i in range(100))
+    assert _clock_decoder_threads(25, "h264-8bit", None, False) == 1
+    assert parse_mp4_packet_bytes(json.dumps({"packets": [{"size": 3} for _ in range(100)]}),
+                                  fps=25, file_bytes=350) == 300
+    with pytest.raises(ValueError):
+        parse_mp4_packet_bytes(json.dumps({"packets": [{"size": 3} for _ in range(120)]}),
+                               fps=25, file_bytes=500)
+    raw["frames"][50]["best_effort_timestamp"] += 1
+    with pytest.raises(ValueError):
+        parse_mp4_clock_witness(json.dumps(raw), fps=25)
+
+
+def test_native_h264_25fps_source_window_can_use_native_1_1000_clock():
+    raw = _probe(timebase="1/1000", frames=150)
+    for i, row in enumerate(raw["frames"]):
+        row["best_effort_timestamp"] = 15000 + i * 40
+    _, points = parse_mp4_clock_witness(json.dumps(raw), fps=25, window_offset=16)
+    assert points == tuple(Fraction(i, 25) for i in range(100))
+    with pytest.raises(ValueError):
+        parse_mp4_clock_witness(json.dumps(raw), fps=25)

@@ -3,7 +3,7 @@ import { mutate } from "../api.js";
 import { paintConfirmedProgress, progressIdentity, stopProgressMotion, svgBar, svgDailyChart, svgGauge, svgSpark } from "../charts.js";
 import { badges, go, refresh, schedulePoll, updateChrome } from "../router.js";
 import { S } from "../store.js";
-import { $, btn, confirmDialog, diskDisplayMetrics, el, fmtBytes, fmtDur, fmtNum, ramUsagePct, titleCase } from "../ui.js";
+import { $, btn, confirmDialog, diskDisplayMetrics, el, fmtBytes, fmtDur, fmtNum, ramUsagePct, titleCase, toast } from "../ui.js";
 import { compareFrames } from "./studio.js";
 
 function nsfwScanLabel(scan) {
@@ -35,7 +35,13 @@ function liveCard(job, previous = null) {
  if (job.category === "nsfw") metrics.append(el("span", "pill crit", "🔞 NSFW"));
  const scan = nsfwScanLabel(job.nsfw_scan);
  if (scan) metrics.append(el("span", "pill " + scan.style, scan.text));
- for (const metric of [job.preset, job.fps != null && fmtNum(job.fps, " FPS", 1), job.speed, job.bitrate, job.eta_seconds != null && (job.progress_estimated ? "Est. ETA " : "ETA ") + fmtDur(job.eta_seconds), fmtDur(job.elapsed_seconds) + " elapsed"]) {
+ // A resolved preset is a recipe, not evidence of the running codec. The
+ // backend exposes only the actual encoder's command-derived codec.
+ if (job.stage === "encode") {
+  const codec = typeof job.codec === "string" && job.codec.trim() ? job.codec : "Unknown";
+  metrics.append(el("span", "pill info", "Actual codec: " + codec));
+ }
+ for (const metric of [job.preset && "Preset: " + job.preset, job.fps != null && fmtNum(job.fps, " FPS", 1), job.speed, job.bitrate, job.eta_seconds != null && (job.progress_estimated ? "Est. ETA " : "ETA ") + fmtDur(job.eta_seconds), fmtDur(job.elapsed_seconds) + " elapsed"]) {
   if (metric) metrics.append(el("span", "pill num", metric));
  }
  const actions = previous?.lastElementChild || el("div", "cell-actions");
@@ -166,7 +172,22 @@ function renderOverview(d) {
  const mCard = el("article", "card");
  const mHead = el("div", "card-label"); mHead.append(el("span", "", "Container Memory"), el("span", "pill", d.memory?.source || (ramPct == null ? "unavailable" : "ram")));
  const mBody = el("div", "kpi-body"), mTxt = el("div");
- mTxt.append(el("div", "kpi-val num", d.memory?.used_bytes == null && ramPct == null ? "Memory usage unavailable" : fmtBytes(d.memory?.used_bytes)), el("div", "kpi-meta num", `of ${fmtBytes(d.memory?.limit_bytes)} · ${fmtBytes(d.memory?.free_bytes)} free`));
+ const memory = d.memory;
+ const raw = memory?.raw_used_bytes, limit = memory?.limit_bytes, working = memory?.used_bytes;
+ // Railway and the kernel charge file cache to memory.current; the main
+ // dashboard gauge instead subtracts inactive_file. Keep both observations
+ // visible, without treating reclaimable cache as guaranteed free capacity.
+ const measuredCgroup = memory?.explicit_limit === true && ["cgroup_v1", "cgroup_v2"].includes(memory.source)
+  && Number.isFinite(raw) && Number.isFinite(limit) && Number.isFinite(working)
+  && raw >= working && working >= 0 && limit > 0;
+ mTxt.append(el("div", "kpi-val num", working == null && ramPct == null ? "Memory usage unavailable" : fmtBytes(working)),
+  el("div", "kpi-meta num", measuredCgroup
+   ? `Working set (cache-adjusted) · of ${fmtBytes(limit)}`
+   : `of ${fmtBytes(limit)} · ${fmtBytes(memory?.free_bytes)} free`));
+ if (measuredCgroup) {
+  mTxt.append(el("div", "kpi-meta num", `Raw cgroup charge: ${fmtBytes(raw)} (${(raw / limit * 100).toFixed(1)}%)`),
+   el("div", "kpi-meta num", `Raw limit margin: ${fmtBytes(Math.max(0, limit - raw))}`));
+ }
  mBody.append(svgGauge(ramPct), mTxt);
  mCard.append(mHead, mBody);
  if (ramPct != null) mCard.append(svgSpark(S.ramRing, ramPct));
@@ -190,7 +211,7 @@ function renderOverview(d) {
  });
  const queueStatus = d.drain_state === "drained" ? "Drained & safe to deploy/restart" : d.draining ? "Draining" : d.paused ? "Paused" : "Running";
  const queueCount = `${d.queue_length} job${d.queue_length === 1 ? "" : "s"}`;
- const presetName = `Preset: ${d.active_preset?.name || "Custom"}`, presetSummary = d.active_preset?.summary || "";
+ const presetName = `Configured preset: ${d.active_preset?.name || "Custom"}`, presetSummary = d.active_preset?.summary || "";
  mountKpi(2, JSON.stringify([queueStatus, queueCount, presetName, presetSummary]), () => {
   const card = el("article", "card"), head = el("div", "card-label");
   head.append(el("span", "", "Queue"), el("span", "pill " + (queueStatus === "Running" ? "ok" : "warn"), queueStatus));

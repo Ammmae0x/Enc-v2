@@ -1,9 +1,10 @@
 import hashlib
 import math
 import os
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Iterable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from threading import RLock
 from typing import Any
 
 from bot import LOGS, _LoopBoundLock, asyncio, batch_lock, conf, pyro, queue_lock
@@ -308,21 +309,51 @@ def get_first_pending_slot(
     return None, None
 
 
-_active_temp_paths = set()
+_active_temp_paths = Counter()
+_temp_path_lock = RLock()
+
+
+def _runtime_path(path):
+    return os.path.normcase(os.path.realpath(path))
 
 
 def protect_temp_path(*paths):
-    """Release on explicit cleanup or, for short-lived handlers, on task exit."""
+    """Lease paths until explicit release or task exit."""
+    lease = {_runtime_path(path) for path in paths if path}
     task = asyncio.current_task()
-    _active_temp_paths.update(paths)
+    with _temp_path_lock:
+        _active_temp_paths.update(lease)
 
     def release(done=None):
-        _active_temp_paths.difference_update(paths)
+        with _temp_path_lock:
+            for path in lease:
+                _active_temp_paths[path] -= 1
+                if not _active_temp_paths[path]:
+                    del _active_temp_paths[path]
+            lease.clear()
         if done is None:
             task.remove_done_callback(release)
 
     task.add_done_callback(release)
     return release
+
+
+@contextmanager
+def claim_unleased_path(path, observed):
+    """Hold the lease lock from final ownership/identity check through removal."""
+    normalized = _runtime_path(path)
+    with _temp_path_lock:
+        protected = any(
+            normalized == owner or normalized.startswith(owner + os.sep) or owner.startswith(normalized + os.sep)
+            for owner in _active_temp_paths
+        )
+        if protected:
+            yield False
+            return
+        current = os.lstat(path)
+        yield (observed.st_dev, observed.st_ino, observed.st_ctime_ns) == (
+            current.st_dev, current.st_ino, current.st_ctime_ns,
+        )
 
 
 def get_protected_runtime_paths(
@@ -341,7 +372,8 @@ def get_protected_runtime_paths(
     from bot.workers.uploaders.coordinator import _SPLIT_UPLOAD_STATES
 
     paths = set(upload_pipeline.active_paths())
-    paths.update(_active_temp_paths.copy())
+    with _temp_path_lock:
+        paths.update(_active_temp_paths)
     paths.update(st.get("split_dir") for st in list(_SPLIT_UPLOAD_STATES.values()))
     paths.update(st.get("dir") or st.get("path") for st in list(_PENDING_EXTERNAL_SUBS.values()))
     paths.update(m["web_subtitle"] for m in list(_bot.queue_meta.values()) if isinstance(m, dict) and m.get("web_subtitle"))

@@ -1,6 +1,5 @@
 """Bounded processing summaries and batch-scoped Telegram retry controls."""
 
-import asyncio
 from collections import OrderedDict
 from html import escape
 from secrets import token_urlsafe
@@ -79,9 +78,18 @@ def render(run):
     return "\n".join(values)
 
 
+def _prune_retries(now):
+    while _RETRIES:
+        oldest = next(iter(_RETRIES))
+        if _RETRIES[oldest][0] > now:
+            break
+        _RETRIES.popitem(last=False)
+
+
 def retry_payload(token):
-    expiration, ids, plan = _RETRIES.get(token, (0, None, None))
-    return (ids, plan) if expiration > time.monotonic() else (None, None)
+    _prune_retries(time.monotonic())
+    _, ids, plan = _RETRIES.get(token, (0, None, None))
+    return ids, plan
 
 
 def mark_retried(token):
@@ -105,7 +113,9 @@ async def send(chat_id, *, batch_id=None):
         plan = None
         if batch_id and run["torrent"] is not None and run["selections"]:
             plan = (batch_id, run["torrent"], tuple(sorted(run["selections"])))
-        _RETRIES[token] = (time.monotonic() + _RETRY_TTL, frozenset(run["failures"]), plan)
+        now = time.monotonic()
+        _prune_retries(now)
+        _RETRIES[token] = (now + _RETRY_TTL, frozenset(run["failures"]), plan)
         while len(_RETRIES) > _RUN_LIMIT:
             _RETRIES.popitem(last=False)
         buttons.append([ui_button("Retry failed", data=f"fail_batch_{token}")])
@@ -114,8 +124,6 @@ async def send(chat_id, *, batch_id=None):
             _RETRIES.pop(token, None)
         return False
     _RUNS.pop(key, None)
-    if buttons:
-        asyncio.get_running_loop().call_later(_RETRY_TTL, _RETRIES.pop, token, None)
     return True
 
 

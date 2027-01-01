@@ -316,6 +316,31 @@ def _resolve_target(func: Any, args: tuple, kwargs: dict) -> tuple[int | None, i
     return chat_id, msg_id
 
 
+def _telegram_client_classes():
+    classes = []
+    try:
+        from pyrogram.client import Client
+        classes.append(Client)
+    except ImportError:
+        pass
+    try:
+        from pyrogram import Client
+        classes.append(Client)
+    except ImportError:
+        pass
+    try:
+        from wzgram.client import Client
+        classes.append(Client)
+    except ImportError:
+        pass
+    try:
+        from wzgram import Client
+        classes.append(Client)
+    except ImportError:
+        pass
+    return dict.fromkeys(client for client in classes if client is not None)
+
+
 def _is_telethon_callable(func: Any) -> bool:
     """Return True if func or its bound receiver originates from Telethon."""
     if func is None:
@@ -426,14 +451,15 @@ def normalize_parse_mode(parse_mode: Any, is_pyrogram: bool) -> Any:
             return None
         return parse_mode
 
-    ParseMode = None
-    for mod_name in ("wzgram.enums", "pyrogram.enums"):
+    try:
+        from wzgram.enums import ParseMode
+    except ImportError:
+        ParseMode = None
+    if ParseMode is None:
         try:
-            ParseMode = getattr(__import__(mod_name, fromlist=["ParseMode"]), "ParseMode", None)
-            if ParseMode is not None:
-                break
+            from pyrogram.enums import ParseMode
         except ImportError:
-            continue
+            return parse_mode
     if ParseMode is None:
         return parse_mode
     if low == "html":
@@ -1940,17 +1966,7 @@ class TelegramMediaGate:
 
                 session_cls.invoke = _intercepted_invoke
 
-        clients_to_patch = []
-        for mod_name in ("pyrogram.client", "pyrogram", "wzgram.client", "wzgram"):
-            try:
-                mod_obj = __import__(mod_name, fromlist=["Client"])
-                c_cls = getattr(mod_obj, "Client", None)
-                if c_cls is not None and c_cls not in clients_to_patch:
-                    clients_to_patch.append(c_cls)
-            except (ImportError, AttributeError):
-                pass
-
-        for client_cls in clients_to_patch:
+        for client_cls in _telegram_client_classes():
             if callable(getattr(client_cls, "reap_media_sessions", None)) and not hasattr(
                 client_cls, "_unpatched_reap_media_sessions"
             ):
@@ -2021,17 +2037,7 @@ class TelegramMediaGate:
                 session_cls.invoke = session_cls._unpatched_invoke
                 delattr(session_cls, "_unpatched_invoke")
 
-        clients_to_unpatch = []
-        for mod_name in ("pyrogram.client", "pyrogram", "wzgram.client", "wzgram"):
-            try:
-                mod_obj = __import__(mod_name, fromlist=["Client"])
-                c_cls = getattr(mod_obj, "Client", None)
-                if c_cls is not None and c_cls not in clients_to_unpatch:
-                    clients_to_unpatch.append(c_cls)
-            except (ImportError, AttributeError):
-                pass
-
-        for client_cls in clients_to_unpatch:
+        for client_cls in _telegram_client_classes():
             if hasattr(client_cls, "_unpatched_reap_media_sessions"):
                 client_cls.reap_media_sessions = client_cls._unpatched_reap_media_sessions
                 delattr(client_cls, "_unpatched_reap_media_sessions")

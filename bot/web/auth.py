@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import hmac
+import re
 import secrets
 import time
 from pathlib import Path
@@ -20,10 +21,21 @@ KEY = web.AppKey("dashboard_auth", object)
 _TELEGRAM_REPLAY_TTL = 360
 _TELEGRAM_REPLAY_LIMIT = 512
 _REVOCATION_KEY = "_revoked_before"
+_TELEGRAM_REPLAY_KEY = "_telegram_replay"
 
 
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _live_telegram_markers(markers, now):
+    if not isinstance(markers, dict):
+        return {}
+    return {
+        key: expiration for key, expiration in markers.items()
+        if isinstance(key, str) and re.fullmatch(r"[0-9a-f]{64}", key)
+        and type(expiration) in (int, float) and now < expiration < float("inf")
+    }
 
 
 def address():
@@ -72,7 +84,10 @@ class Auth:
                 timestamp = revocation.get("timestamp")
                 if type(timestamp) in (int, float) and 0 < timestamp < float("inf"):
                     self.revoked_before = timestamp
-            if len(self.live()) != len(self.sessions):
+            persisted_markers = self.sessions.pop(_TELEGRAM_REPLAY_KEY, {})
+            live_markers = _live_telegram_markers(persisted_markers, time.time())
+            self.telegram_logins = dict(sorted(live_markers.items(), key=lambda item: item[1])[-2 * _TELEGRAM_REPLAY_LIMIT:])
+            if len(self.live()) != len(self.sessions) or self.telegram_logins != persisted_markers:
                 async with self.lock:
                     await self.commit(self.live())
         except BaseException:
@@ -189,7 +204,7 @@ class Auth:
                     import logging
 
                     logging.getLogger(__name__).warning(
-                        "[web.auth] Failed rolling back SQLite web_sessions: %s", rb_exc
+                        "[web.auth] Failed rolling back SQLite web_sessions: %s", type(rb_exc).__name__
                     )
 
             try:
@@ -210,20 +225,28 @@ class Auth:
 
                 _rollback_if_latest()
                 logging.getLogger(__name__).warning(
-                    "[web.auth] Failed mirroring web_sessions to MongoDB: %s", exc
+                    "[web.auth] Failed mirroring web_sessions to MongoDB: %s", type(exc).__name__
                 )
                 return False
         return True
 
-    async def commit(self, rows, revoke_all=False, *, revoked_before=None):
+    async def commit(self, rows, revoke_all=False, *, revoked_before=None, telegram_markers=None):
         cutoff = self.revoked_before if revoked_before is None else revoked_before
-        stored = {**rows, _REVOCATION_KEY: {"timestamp": cutoff}} if cutoff else rows
+        markers = _live_telegram_markers(
+            self.telegram_logins if telegram_markers is None else telegram_markers, time.time(),
+        )
+        stored = dict(rows)
+        if cutoff:
+            stored[_REVOCATION_KEY] = {"timestamp": cutoff}
+        if markers:
+            stored[_TELEGRAM_REPLAY_KEY] = markers
         try:
             if not await _save_local(self.write, stored):
                 raise web.HTTPServiceUnavailable()
         except Exception as exc:
             raise web.HTTPServiceUnavailable() from exc
         self.sessions = rows
+        self.telegram_logins = markers
         self.revoked_before = cutoff
         if revoke_all:
             self.pending.clear()
@@ -249,28 +272,24 @@ class Auth:
                 )
             return True
 
-    def consume_telegram(self, raw_digest, signature, auth_date):
+    def _propose_telegram_markers(self, raw_digest, signature, auth_date):
         from .telegram_webapp import DEFAULT_MAX_AUTH_AGE
 
-        now = time.monotonic()
-        while self.telegram_logins:
-            first = next(iter(self.telegram_logins))
-            if self.telegram_logins[first] > now:
-                break
-            del self.telegram_logins[first]
-        if (auth_date < self.revoked_before or time.time() - auth_date > DEFAULT_MAX_AUTH_AGE
-                or raw_digest in self.telegram_logins or signature in self.telegram_logins):
+        now = time.time()
+        markers = _live_telegram_markers(self.telegram_logins, now)
+        # Both keys use domain-separated digests. The canonical signature
+        # also matches equivalent Telegram query-string encodings.
+        keys = {digest("raw:" + raw_digest), digest("signature:" + signature)}
+        if auth_date < self.revoked_before or now - auth_date > DEFAULT_MAX_AUTH_AGE or keys & markers.keys():
             raise web.HTTPUnauthorized()
-        if len(self.telegram_logins) >= 2 * _TELEGRAM_REPLAY_LIMIT:
+        if len(markers) + len(keys) > 2 * _TELEGRAM_REPLAY_LIMIT:
             raise web.HTTPServiceUnavailable()
-        expires = now + _TELEGRAM_REPLAY_TTL
-        self.telegram_logins[raw_digest] = expires
-        self.telegram_logins[signature] = expires
+        markers.update(dict.fromkeys(keys, now + _TELEGRAM_REPLAY_TTL))
+        return markers
 
     async def create(self, old, remember, ip, ua, *, telegram=None):
         async with self.lock:
-            if telegram is not None:
-                self.consume_telegram(*telegram)
+            markers = self._propose_telegram_markers(*telegram) if telegram is not None else None
             rows = self.live()
             rows.pop(old, None)
             while len(rows) >= 32:
@@ -286,7 +305,7 @@ class Auth:
                 "ua": ua[:180],
                 "remember": remember,
             }
-            await self.commit(rows)
+            await self.commit(rows, telegram_markers=markers)
             return sid, ttl
 
     async def revoke(self, prefix=None):

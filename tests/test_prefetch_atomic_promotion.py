@@ -56,6 +56,9 @@ async def test_cancel_during_prefetch_rename_cleans_only_its_own_ready_file(
     try:
         await asyncio.wait_for(replaced.wait(), 5)
         assert first_ready[0].is_file()
+        assert not manager.has_ready(qid, prune=False)
+        assert await asyncio.to_thread(manager.cleanup_orphaned_staging_files, str(tmp_path)) == (0, 0)
+        assert first_ready[0].is_file()
         dl_helpers.cancel_prefetch(qid, preserve_ready=preserve_ready)
         new = await dl_helpers.download2(str(destination), "replacement-content", target_qid=qid, stage_as_ready=True)
         await asyncio.wait_for(new, 5)

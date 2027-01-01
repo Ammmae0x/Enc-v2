@@ -14,6 +14,7 @@ import tempfile
 from collections import deque
 from os import cpu_count
 from pathlib import Path
+from uuid import uuid4
 
 import anitopy
 import psutil
@@ -643,23 +644,30 @@ async def check_disk_guard_fast(
 
 def _remove_fs_entry(entry, stat_obj=None) -> tuple[bool, int]:
     """Safely remove a file or directory DirEntry (non-symlink) and return (removed, reclaimed_bytes)."""
+    from bot.utils.queue_utils import claim_unleased_path
+
     try:
         if entry.is_symlink():
             return False, 0
-        if entry.is_dir(follow_symlinks=False):
-            sz = _dir_size_bytes(entry.path)
-            shutil.rmtree(entry.path, ignore_errors=True)
-            if not os.path.exists(entry.path):
-                return True, sz
+        observed = stat_obj or entry.stat(follow_symlinks=False)
+        is_dir = entry.is_dir(follow_symlinks=False)
+        if not is_dir and not entry.is_file(follow_symlinks=False):
             return False, 0
-        if entry.is_file(follow_symlinks=False):
-            st = stat_obj or entry.stat(follow_symlinks=False)
-            sz = st.st_size
-            os.remove(entry.path)
-            return True, sz
+        size = _dir_size_bytes(entry.path) if is_dir else observed.st_size
+        with claim_unleased_path(entry.path, observed) as acquired:
+            if not acquired:
+                return False, 0
+            if not is_dir:
+                os.remove(entry.path)
+                return True, size
+            claimed = Path(entry.path).with_name(f".reclaim-{uuid4().hex}")
+            os.rename(entry.path, claimed)
+        # Deletion may traverse a large tree. Path ownership was settled by
+        # the rename, so new leases need not wait for this work.
+        shutil.rmtree(claimed, ignore_errors=True)
+        return (False, 0) if claimed.exists() else (True, size)
     except OSError:
         return False, 0
-    return False, 0
 
 
 def _owned(path, protected):
@@ -695,7 +703,7 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0, *, max_entries=None) -> t
                         continue
                     is_dir = entry.is_dir(follow_symlinks=False)
                     if is_dir and not entry.name.startswith(
-                        ("tgsplit_", "sub_stage_", "gal_", "sample_", "sheet_", "fpool_", "hs_job_", "cmp_", "owner_backup_")
+                        ("tgsplit_", "sub_stage_", "gal_", "sample_", "sheet_", "fpool_", "hs_job_", "cmp_", "owner_backup_", ".reclaim-")
                     ):
                         continue
                     if _owned(entry.path, protected):
@@ -708,10 +716,7 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0, *, max_entries=None) -> t
                             # Pressure admission has a fixed work budget. The
                             # scheduled janitor handles recursive directories.
                             continue
-                        if is_dir:
-                            ok, sz = _remove_fs_entry(entry, stat_obj=st)
-                        else:
-                            ok, sz = _remove_fs_entry(entry, stat_obj=st)
+                        ok, sz = _remove_fs_entry(entry, stat_obj=st)
                         if ok:
                             removed += 1
                             reclaimed += sz
@@ -805,11 +810,12 @@ def clean_inactive_workspace_dirs(
                             or _owned(entry.path, protected)
                         ):
                             continue
-                        if min_age and entry.stat(follow_symlinks=False).st_mtime > cutoff:
+                        observed = entry.stat(follow_symlinks=False)
+                        if min_age and observed.st_mtime > cutoff:
                             continue
                     except OSError:
                         continue
-                    ok, sz = _remove_fs_entry(entry)
+                    ok, sz = _remove_fs_entry(entry, stat_obj=observed)
                     if ok:
                         removed += 1
                         reclaimed += sz

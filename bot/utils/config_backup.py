@@ -318,8 +318,25 @@ async def _restore(snapshot, review):
 
     async with config_lock, rss_dict_lock:
         before, _ = await file_io(_export_locked)
-        revision = hashlib.sha256(_canonical([before, snapshot])).hexdigest()
+        existing = {
+            "rss_rules": _bot.rss_dict,
+            "workflow_profiles": _bot.workflow_profiles or {},
+            "intel_settings": intel_settings.DEFAULTS,
+            "templates": dict.fromkeys(_TEMPLATES),
+        }
+        retained = {
+            section: sorted((rows.keys() & snapshot[section].keys()) - before[section].keys())
+            for section, rows in existing.items()
+        }
+        revision = hashlib.sha256(_canonical([before, snapshot, retained])).hexdigest()
+        snapshot = {
+            **snapshot,
+            **{section: {key: value for key, value in snapshot[section].items() if key not in names}
+               for section, names in retained.items() if names},
+        }
         diff = _diff(before, snapshot)
+        for section, names in retained.items():
+            diff["unchanged"].extend([section, name] for name in names)
         if review is None:
             return {"review": revision, "diff": diff, "applied": False}
         if review != revision:
@@ -345,7 +362,11 @@ async def _restore(snapshot, review):
                 if not _safe(projected, secrets):
                     rules.insert(min(i, len(rules)), row)
         current_rss = _bot.rss_dict.copy()
-        updated_rss = _merge_rss(current_rss, snapshot["rss_rules"])
+        changed_rss = {
+            name: row for name, row in snapshot["rss_rules"].items()
+            if before["rss_rules"].get(name) != row
+        }
+        updated_rss = _merge_rss(current_rss, changed_rss)
         changes = {"settings": bool(values), "autorules": rules is not None}
         undo = await file_io(_config_undo, changes, None, None, None)
         mirrors = []

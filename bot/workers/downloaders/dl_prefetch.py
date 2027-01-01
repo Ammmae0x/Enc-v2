@@ -672,6 +672,8 @@ class PrefetchManager:
         self, base_dir: str = "downloads", *, min_age=0, max_entries=None,
     ) -> tuple[int, int]:
         """Remove stale `.prefetch/` files not tracked in `ready` or active `stage_paths`."""
+        from bot.utils.queue_utils import claim_unleased_path
+
         pref_dir = facade.os.path.join(facade.os.path.abspath(base_dir or "downloads"), ".prefetch")
         if (not facade.os.path.isdir(pref_dir) or facade.os.path.islink(pref_dir)
                 or facade.os.path.islink(base_dir)):
@@ -704,10 +706,21 @@ class PrefetchManager:
                             stat = entry.stat(follow_symlinks=False)
                             if min_age and facade.time.time() - stat.st_mtime < min_age:
                                 continue
-                            sz = int(stat.st_size)
-                            facade.os.remove(entry.path)
+                            # A producer may have published a ready receipt after the
+                            # scan began and released its staging lease.
+                            with self._ready_lock:
+                                if any(
+                                    info.get("ready_path")
+                                    and facade.os.path.normcase(facade.os.path.realpath(info["ready_path"])) == norm_p
+                                    for info in self.ready.values()
+                                ):
+                                    continue
+                                with claim_unleased_path(entry.path, stat) as acquired:
+                                    if not acquired:
+                                        continue
+                                    facade.os.remove(entry.path)
                             removed += 1
-                            reclaimed += sz
+                            reclaimed += stat.st_size
                     except FileNotFoundError:
                         continue
                     except OSError:

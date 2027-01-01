@@ -279,11 +279,12 @@ def test_hevc10_mp4_explicit_report_keeps_both_size_gates(monkeypatch, tmp_path)
     assert not list(tmp_path.iterdir())
 
 
-def test_q385_explicit_native25_mp4_keeps_admission_deadlines_and_packet_gate(monkeypatch, tmp_path):
+@pytest.mark.parametrize("workers", [1, 2])
+def test_q385_explicit_native25_mp4_keeps_admission_deadlines_and_packet_gate(monkeypatch, tmp_path, workers):
     calls, prepared = _fake_tools(monkeypatch, tmp_path, fps=25, container="mp4")
     r = asyncio.run(preview.run_av1_resolution_window(
         "source.mp4", tmp_path, 16, candidate_profile="q38.5", fps=25,
-        reference_profile="q26-la14", container="mp4"))
+        reference_profile="q26-la14", container="mp4", metric_workers=workers))
     assert r["report_only"] is True and r["status"] == "full_sample_passed"
     assert r["candidate_profile"] == "q38.5" and r["candidate_crf"] == "38.5"
     assert r["sample_frames"] == 100 and r["packet_size_status"] == "passed"
@@ -296,7 +297,9 @@ def test_q385_explicit_native25_mp4_keeps_admission_deadlines_and_packet_gate(mo
     selected = preview.retention_encode_argv("stage.mp4", "sample.mp4", candidate=True,
         candidate_profile="q38.5", fps=25, reference_profile="q26-la14", container="mp4")
     assert selected == [x.replace("crf=40:", "crf=38.5:", 1) if x.startswith("crf=40:") else x for x in baseline]
-    assert [kw["timeout"] for _, kw in calls] == [40, 80, 35, 35, 35, 35]
+    assert r["metric_workers"] == workers
+    assert [kw["timeout"] for _, kw in calls] == [40, 80] + [55 if workers == 1 else 35] * 4
+    assert all(f"n_threads={workers}:" in argv[argv.index("-filter_complex") + 1] for argv, _ in calls[2:])
     assert [kw["floor"] for _, kw in calls] == [768, 800, 768, 768, 768, 768]
     assert len(prepared) == 1 and not list(tmp_path.iterdir())
 

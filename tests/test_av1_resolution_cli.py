@@ -479,3 +479,13 @@ def test_q385_scope_is_explicit_and_report_identity_checked():
 def test_q385_rejects_unmeasured_reference_container_or_cadence(args):
     with pytest.raises(ValueError, match="Q38.5 retention requires"):
         cli.parse_retention_options(args)
+
+
+def test_q385_native25_one_metric_worker_is_explicit_in_report():
+    assert cli.parse_retention_options(
+        "--offset 16 --candidate q38.5 --container mp4 --fps 25 --reference q26-la14 --metric-workers 1") == (
+        16, [], "q38.5", 1, 25, "q26-la14", "h264-8bit", "mp4")
+    report = _report(profile="q38.5", workers=1, fps=25, reference="q26-la14")
+    report.update(container="mp4", reference_packet_bytes=450000, candidate_packet_bytes=350000,
+                  packet_size_status="passed")
+    assert "VMAF workers: 1" in cli.format_retention_report(report)

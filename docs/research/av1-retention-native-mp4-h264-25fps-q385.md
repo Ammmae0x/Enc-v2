@@ -23,3 +23,8 @@ The [previous Q40 comparison](av1-retention-native-mp4-h264-25fps.md) showed the
 Both integrated reports used actual encoded native 25fps inputs, exact 100-frame native source/stage/output PTS and geometry/color; all six metrics met all strict local thresholds and both size gates. B was reproduced independently offline and in the integrated report: exact equality of 14 detailed evidence fields including complete file/payload sizes, both VMAF means, weak/local windows and full-reference banding. No deadlines/floors relaxed (210s total); only candidate CRF changed. B trades 1,616 B vs Q40 to remove the failed banding gate, while still beating x265 in both size measures. A's nonmonotonic measured size is reported rather than assuming CRF directly predicts size.
 
 Candidate scope is fixed to native H.264 8-bit **1080p25 MP4 with Q26/LA14**; any other identity fails closed before acquiring media or constructing a report. No automatic codec selection. Texture control at Q40 previously timed out safely; no Q38.5 generalization to texture, 30/60fps, HEVC or long videos. Largest individual child RSS is not cgroup peak or Railway validation. 286 actual isolated focused fixture cases passed, six environment-dependent omitted; full CI required. [Exact integrated and offline measurements](av1-retention-native-mp4-h264-25fps-q385.json).
+
+
+## Optional lower-memory measurement
+
+[One-worker vs two-worker verification](av1-retention-native-mp4-h264-25fps-q385-workers.md) independently replayed both windows with `--metric-workers 1`: all 14 strict quality and size evidence fields match, while peak local child RSS declined. Existing default remains two workers.

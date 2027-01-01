@@ -692,7 +692,7 @@ def create_app(token=""):
             source_sessions,
         )
         from bot.workers.auto.transcode import _deserialize_failed_job_record
-        from bot.workers.auto.transcode_retry import is_source_access_blocked
+        from bot.workers.auto.transcode_retry import is_login_eligible_for_auth_session, is_source_access_blocked
 
         def _build():
             held = quarantine_utils.held_rows()
@@ -715,13 +715,19 @@ def create_app(token=""):
 
             def _append_job(token, store_name, rec, rev):
                 origin = _job_origin(rec)
-                allowlisted = bool(origin and is_method_allowlisted(origin))
+                login_eligible = is_login_eligible_for_auth_session(rec)
+                allowlisted = bool(origin and login_eligible and is_method_allowlisted(origin))
                 live_session = live_by_job.get((origin, token)) if origin else None
                 if not origin:
                     state = STATUS_UNSUPPORTED
                     legacy_status = STATUS_UNAUTHORIZED_SOURCE
                     guidance_code = "native_export_upload"
                     guidance_text = "Non-HTTPS or unsupported origin. Use the source's native download/export feature and upload the file directly."
+                elif not login_eligible:
+                    state = STATUS_POLICY_RESTRICTED
+                    legacy_status = STATUS_UNAUTHORIZED_SOURCE
+                    guidance_code = "native_export_upload"
+                    guidance_text = "This is not an ordinary login failure. Use the source's permitted native download or export; session import is unavailable."
                 elif not allowlisted:
                     state = STATUS_POLICY_RESTRICTED
                     legacy_status = STATUS_UNAUTHORIZED_SOURCE
@@ -777,6 +783,7 @@ def create_app(token=""):
                     "state": state,
                     "state_label": STATUS_LABELS[state],
                     "allowlisted": allowlisted,
+                    "login_eligible": login_eligible,
                     "sanitized_reason": reason,
                     "timestamp": ts_int,
                     "has_auth_marker": has_marker,
@@ -874,7 +881,10 @@ def create_app(token=""):
         if store_kind is None or rec is None:
             return web.json_response({"ok": False, "error": "job_mismatch"}, status=409)
         from bot.utils.source_session_profile import canonical_https_origin
+        from bot.workers.auto.transcode_retry import is_login_eligible_for_auth_session
 
+        if not is_login_eligible_for_auth_session(rec):
+            return web.json_response({"ok": False, "error": "unauthorized_source"}, status=403)
         job_origin = _job_origin(rec)
         if not job_origin or job_origin != canonical_https_origin(req_origin):
             return web.json_response({"ok": False, "error": "origin_mismatch"}, status=403)
@@ -916,7 +926,13 @@ def create_app(token=""):
             return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
         sid = data["session_id"].strip()
         request[TARGET] = f"session:{sid[:8]}"
+        from bot.workers.auto.transcode_retry import is_login_eligible_for_auth_session
+
         try:
+            existing = source_sessions.get_lease(sid)
+            _store, _row, rec, _rev = await asyncio.to_thread(_resolve_blocked_source_row, existing.job_id)
+            if rec is None or not is_login_eligible_for_auth_session(rec) or _job_origin(rec) != existing.origin:
+                return web.json_response({"ok": False, "error": "unauthorized_source"}, status=403)
             summary = source_sessions.renew_session(
                 sid,
                 cookie_export=data.get("cookie_export"),
@@ -954,6 +970,11 @@ def create_app(token=""):
             return web.json_response({"ok": False, "error": exc.code}, status=exc.http_status)
         if lease.bound_queue_id is not None:
             return web.json_response({"ok": False, "error": "session_in_use"}, status=409)
+        from bot.workers.auto.transcode_retry import is_login_eligible_for_auth_session
+
+        _store, _row, rec, _rev = await asyncio.to_thread(_resolve_blocked_source_row, lease.job_id)
+        if rec is None or not is_login_eligible_for_auth_session(rec) or _job_origin(rec) != lease.origin:
+            return web.json_response({"ok": False, "error": "unauthorized_source"}, status=403)
         sample_clean = sample_url.strip()
         if canonical_https_origin(sample_clean) != lease.origin:
             return web.json_response({"ok": False, "error": "origin_mismatch"}, status=403)
@@ -1033,7 +1054,7 @@ def create_app(token=""):
             _deserialize_failed_job_record,
             persist_failed_jobs,
         )
-        from bot.workers.auto.transcode_retry import is_source_access_blocked
+        from bot.workers.auto.transcode_retry import is_login_eligible_for_auth_session, is_source_access_blocked
         from bot.workers.handlers.queue import (
             _insert_queue_item_with_priority,
             sync_active_queue_uids,
@@ -1071,6 +1092,8 @@ def create_app(token=""):
                 return web.json_response({"ok": False, "error": "replay_unavailable"}, status=409)
             if not is_source_access_blocked(rec):
                 return web.json_response({"ok": False, "error": "job_mismatch"}, status=409)
+            if not is_login_eligible_for_auth_session(rec):
+                return web.json_response({"ok": False, "error": "unauthorized_source"}, status=403)
             job_origin = _job_origin(rec)
             if not job_origin:
                 return web.json_response({"ok": False, "error": "unauthorized_source"}, status=403)

@@ -635,12 +635,22 @@ def _public_worker_error(classified: dict[str, str], error_box: dict[str, Any]) 
     )
     error = error_type(
         classified["summary"] if classified["category"] != "failed"
-        else "yt-dlp failed to fetch media. Check the URL, height cap and available space."
+        else "yt-dlp failed to fetch media. Check the URL, access requirements, and available space."
     )
-    error.status = error_box.get("http_status")
+    error.error_category = classified["category"]
+    status = error_box.get("http_status")
+    error.status = status
+    if type(status) is int and 100 <= status <= 599:
+        error.http_status = status
     ra_hdr = error_box.get("retry_after")
     if ra_hdr not in (None, ""):
         error.headers = {"Retry-After": str(ra_hdr)}
+    try:
+        import yt_dlp.version
+
+        error.ytdlp_version = str(yt_dlp.version.__version__)
+    except Exception:
+        error.ytdlp_version = ""
     return error
 
 

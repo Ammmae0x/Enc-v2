@@ -1223,7 +1223,7 @@ paths:
     get:
       tags: [settings]
       summary: Read ephemeral authorized source session status as the owner
-      description: Returns redacted allowlist status, 7-state enum status labels, origin groups, eligibility blockers, active sessions, recent expired/revoked events, and blocked jobs from both quarantine and Failed Jobs. Never exposes cookies, tokens, headers, or paths.
+      description: Returns redacted allowlist status, 7-state enum status labels, origin groups, per-job login_eligible and eligibility blockers, active sessions, recent expired/revoked events, and blocked jobs from both quarantine and Failed Jobs. Never exposes cookies, tokens, headers, or paths.
       responses:
         "200":
           description: OK
@@ -1234,7 +1234,7 @@ paths:
   /api/settings/source-sessions/create:
     post:
       tags: [settings]
-      summary: Create a bounded in-memory exact-origin session for one blocked job in quarantine or Failed Jobs (owner + CSRF)
+      summary: Create a bounded in-memory exact-origin session for one genuine authentication failure in quarantine or Failed Jobs (owner + CSRF)
       requestBody:
         required: true
         content:

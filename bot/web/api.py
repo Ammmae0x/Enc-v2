@@ -141,8 +141,39 @@ EXTRA = {
 EDITABLE = (set(intel_settings.DEFAULTS) - {"classifier_overrides", "workflow_profiles"}) | EXTRA | {"caption_template"}
 
 
+_IDENTITY_CACHE: dict[tuple, str] = {}
+_IDENTITY_CACHE_CAP = 32768
+
+
+def _identity_cache_key(qid):
+    t = type(qid)
+    if t is int or t is str:
+        return (t, qid)
+    if t is tuple and len(qid) <= 4:
+        parts = []
+        for item in qid:
+            it = type(item)
+            if it is int or it is str:
+                parts.append(it)
+                parts.append(item)
+            else:
+                return None
+        return tuple(parts)
+    return None
+
+
 def identity(qid):
-    return hashlib.sha256(repr(qid).encode()).hexdigest()[:24]
+    ckey = _identity_cache_key(qid)
+    if ckey is not None:
+        hit = _IDENTITY_CACHE.get(ckey)
+        if hit is not None:
+            return hit
+    digest = hashlib.sha256(repr(qid).encode()).hexdigest()[:24]
+    if ckey is not None:
+        if len(_IDENTITY_CACHE) >= _IDENTITY_CACHE_CAP:
+            _IDENTITY_CACHE.clear()
+        _IDENTITY_CACHE[ckey] = digest
+    return digest
 
 
 def current_settings():

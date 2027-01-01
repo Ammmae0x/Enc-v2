@@ -201,6 +201,28 @@ assert.ok(walk(activeCard).some(n=>n.text==="Actual codec: Unknown"));
 assert.ok(!walk(activeCard).some(n=>n.text==="Actual codec: libsvtav1"));
 assert.ok(!walk(activeCard).some(n=>n.text.startsWith("HEVC fallback")));
 env.draw({...overview,active_job:active});
+// Final size prediction is optional; do not show impossible zero/negative
+// estimates or round small positive files to a fabricated zero.
+const oldFmtNum=env.fmtNum;
+env.fmtNum=vm.runInContext("(()=>{"+app.slice(app.indexOf(" const fmtNum ="),app.indexOf(" const titleCase ="))+";return fmtNum;})()",env);
+for(const estimate of [null,undefined,0,-12,NaN,Infinity,"",false,"not measured"]){
+ env.draw({...overview,active_job:{...active,input_mb:500,est_output_mb:estimate}});
+ assert.ok(walk(activeCard).some(n=>n.text==="500.0 MiB input · Output estimate unavailable"),String(estimate));
+}
+for(const [input,estimate,label] of [
+ [500,0.02,"500.0 MiB input · <0.1 MiB estimated output"],
+ [500,700,"500.0 MiB input · 700.0 MiB estimated output"],
+ [null,2,"2.0 MiB estimated output"],
+ [0.02,0,"<0.1 MiB input · Output estimate unavailable"],
+ ["500","250","500.0 MiB input · 250.0 MiB estimated output"],
+]){
+ env.draw({...overview,active_job:{...active,input_mb:input,est_output_mb:estimate}});
+ assert.ok(walk(activeCard).some(n=>n.text===label),label);
+}
+env.draw({...overview,active_job:{...active,input_mb:-1,est_output_mb:-2}});
+assert.ok(!walk(activeCard).some(n=>n.text.includes("MiB input")||n.text.includes("estimated output")));
+env.fmtNum=oldFmtNum;
+env.draw({...overview,active_job:active});
 const action=walk(activeCard).find(n=>n.text==="pause encode");
 const pending=action.events.click();
 assert.equal(action.disabled,true);

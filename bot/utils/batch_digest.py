@@ -108,7 +108,7 @@ async def send(chat_id, *, batch_id=None):
         _RETRIES[token] = (time.monotonic() + _RETRY_TTL, frozenset(run["failures"]), plan)
         while len(_RETRIES) > _RUN_LIMIT:
             _RETRIES.popitem(last=False)
-        buttons.append([ui_button("Retry failed", data=f"fail_batch_{token}")])
+        buttons.append([ui_button("Retry eligible failures", data=f"fail_batch_{token}")])
     if not await _send_final_recap(chat_id, render(run), buttons, run):
         if buttons:
             _RETRIES.pop(token, None)

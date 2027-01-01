@@ -705,7 +705,7 @@ async def evaluate_adaptive_crf(
         note = f"⚡ Pre-check skipped encode (projected +{pct_over}% larger); kept original"
         LOGS.info(
             f"[acrf] Projected ratio={projected_ratio:.2f}x >= {_ACRF_SKIP_RATIO_FLOOR:.2f}x "
-            "(policy=upload_original); short-circuiting to original"
+            "(policy=upload_original); proposing original pending final media policy"
         )
         return {
             "action": "skip_original",

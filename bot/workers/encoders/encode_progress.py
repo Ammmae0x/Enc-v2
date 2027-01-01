@@ -312,7 +312,7 @@ class FFmpegProgressParser:
 
 _FRAME_RE = re.compile(r"frame=\s*(\d+)")
 _FPS_RE = re.compile(r"fps=\s*([\d\.]+)")
-_TIME_RE = re.compile(r"time=\s*([\d\:\.]+)")
+_TIME_RE = re.compile(r"\btime=\s*(\S+)")
 _SPEED_RE = re.compile(r"speed=\s*([^\s]+)")
 _BITRATE_RE = re.compile(r"bitrate=\s*([^\s]+)")
 _SIZE_RE = re.compile(r"\bL?size=\s*(\d{1,16})\s*kB\b")
@@ -357,15 +357,15 @@ class StderrProgressParser:
                     state.update("fps", m_fps.group(1), source="stderr")
                 if m_time:
                     t_str = m_time.group(1)
-                    state.update("out_time", t_str, source="stderr")
-                    parts = t_str.split(":")
-                    if len(parts) == 3:
-                        try:
-                            h, m, s = float(parts[0]), float(parts[1]), float(parts[2])
-                            us = int((h * 3600.0 + m * 60.0 + s) * 1_000_000)
-                            state.update("out_time_us", str(us), source="stderr")
-                        except ValueError:
-                            pass
+                    seconds = _parse_progress_text(t_str)
+                    if seconds is not None:
+                        # FFmpeg timestamps are signed 64-bit microseconds.
+                        # Validate the whole token before publishing either
+                        # clock representation; negative times clamp to zero.
+                        us = seconds * 1_000_000
+                        if math.isfinite(us) and us < 2**63:
+                            state.update("out_time", t_str, source="stderr")
+                            state.update("out_time_us", str(int(us)), source="stderr")
                 if m_speed:
                     state.update("speed", m_speed.group(1), source="stderr")
                 if m_bitrate:

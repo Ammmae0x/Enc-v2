@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 340" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif">
+<rect width="100%" height="100%" fill="#0f172a" rx="12"/>
+<text x="24" y="28" fill="#f8fafc" font-size="15.5" font-weight="700">Full-Stack 1 GB / 2 vCPU cgroup v2 Peak Memory (Python 3.13 + Dashboard + FFmpeg 8.1)</text>
+<text x="24" y="45" fill="#94a3b8" font-size="11">MongoDB 7 outside cgroup, swap=0, no PSI. Measured oom=0, oom_kill=0, high=0, max=0, leaked FFmpeg=0, FDs=19 constant.</text>
+<line x1="235.0" y1="56" x2="235.0" y2="292" stroke="#334155" stroke-width="0.7"/>
+<text x="235.0" y="310" fill="#cbd5e1" font-size="11" text-anchor="middle">0 MiB</text>
+<line x1="340.8" y1="56" x2="340.8" y2="292" stroke="#334155" stroke-width="0.7"/>
+<text x="340.8" y="310" fill="#cbd5e1" font-size="11" text-anchor="middle">200 MiB</text>
+<line x1="446.6" y1="56" x2="446.6" y2="292" stroke="#334155" stroke-width="0.7"/>
+<text x="446.6" y="310" fill="#cbd5e1" font-size="11" text-anchor="middle">400 MiB</text>
+<line x1="552.4" y1="56" x2="552.4" y2="292" stroke="#334155" stroke-width="0.7"/>
+<text x="552.4" y="310" fill="#cbd5e1" font-size="11" text-anchor="middle">600 MiB</text>
+<line x1="658.2" y1="56" x2="658.2" y2="292" stroke="#334155" stroke-width="0.7"/>
+<text x="658.2" y="310" fill="#cbd5e1" font-size="11" text-anchor="middle">800 MiB</text>
+<line x1="764.0" y1="56" x2="764.0" y2="292" stroke="#334155" stroke-width="0.7"/>
+<text x="764.0" y="310" fill="#cbd5e1" font-size="11" text-anchor="middle">1000 MiB</text>
+<line x1="739.5" y1="52" x2="739.5" y2="296" stroke="#f87171" stroke-width="2" stroke-dasharray="6,4"/>
+<text x="735.5" y="68" fill="#fca5a5" font-size="10.5" text-anchor="end">Hard Limit: 953.7 MiB (1e9 B)</text>
+<text x="225" y="91" fill="#e2e8f0" font-size="11.5" text-anchor="end">Idle Dashboard + SSE</text>
+<rect x="235" y="74" width="40.6" height="26" rx="4" fill="#38bdf8" opacity="0.35"/>
+<rect x="235" y="74" width="38.0" height="26" rx="4" fill="#38bdf8"/>
+<text x="282.6" y="91" fill="#f8fafc" font-size="11" font-weight="600">76.8 MiB</text>
+<text x="225" y="127" fill="#e2e8f0" font-size="11.5" text-anchor="end">x265 fast CRF26 720p (45s)</text>
+<rect x="235" y="110" width="262.7" height="26" rx="4" fill="#38bdf8" opacity="0.35"/>
+<rect x="235" y="110" width="257.2" height="26" rx="4" fill="#38bdf8"/>
+<text x="504.7" y="127" fill="#f8fafc" font-size="11" font-weight="600">496.6 MiB</text>
+<text x="225" y="163" fill="#e2e8f0" font-size="11.5" text-anchor="end">Mid-Encode SIGKILL Cancel</text>
+<rect x="235" y="146" width="164.1" height="26" rx="4" fill="#38bdf8" opacity="0.35"/>
+<rect x="235" y="146" width="160.7" height="26" rx="4" fill="#38bdf8"/>
+<text x="406.1" y="163" fill="#f8fafc" font-size="11" font-weight="600">310.3 MiB</text>
+<text x="225" y="199" fill="#e2e8f0" font-size="11.5" text-anchor="end">SVT-AV1 P4 lp=1 720p (20s)</text>
+<rect x="235" y="182" width="239.1" height="26" rx="4" fill="#38bdf8" opacity="0.35"/>
+<rect x="235" y="182" width="234.6" height="26" rx="4" fill="#38bdf8"/>
+<text x="481.1" y="199" fill="#f8fafc" font-size="11" font-weight="600">451.9 MiB</text>
+<text x="225" y="235" fill="#e2e8f0" font-size="11.5" text-anchor="end">SVT-AV1 P4 lp=1 800p (12s)</text>
+<rect x="235" y="218" width="270.0" height="26" rx="4" fill="#38bdf8" opacity="0.35"/>
+<rect x="235" y="218" width="265.7" height="26" rx="4" fill="#38bdf8"/>
+<text x="512.0" y="235" fill="#f8fafc" font-size="11" font-weight="600">510.4 MiB</text>
+<text x="225" y="271" fill="#e2e8f0" font-size="11.5" text-anchor="end">SVT-AV1 P4 lp=2 720p (15s)</text>
+<rect x="235" y="254" width="279.9" height="26" rx="4" fill="#38bdf8" opacity="0.35"/>
+<rect x="235" y="254" width="274.8" height="26" rx="4" fill="#38bdf8"/>
+<text x="521.9" y="271" fill="#f8fafc" font-size="11" font-weight="600">529.1 MiB</text>
+<text x="499.5" y="328" fill="#e2e8f0" font-size="11.5" text-anchor="middle">memory.current Peak (solid = anon, faded = total incl. page cache)</text>
+</svg>

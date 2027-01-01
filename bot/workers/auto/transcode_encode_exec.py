@@ -37,6 +37,76 @@ def _preserve_generated_or_uploaded_subtitle(ctx):
     )
 
 
+def _manual_command_edits(tokens, profile):
+    """Distinguish ordinary compression chains from edits that source fallback would undo."""
+    mappings = []
+    for index, token in enumerate(tokens):
+        option, sep, inline = token.partition("=")
+        flag = option.lower().partition(":")[0]
+        if flag not in ("-vf", "-map"):
+            continue
+        value = inline if sep else tokens[index + 1] if index + 1 < len(tokens) else ""
+        if not value:
+            return True
+        if flag == "-map":
+            mappings.append(value.removesuffix("?"))
+            continue
+        from bot.utils.video_filters import _split_top_level_commas
+
+        # Preserve the existing keep-original behavior for the usual
+        # compression-only scale/denoise chain. Custom filters (including
+        # crop, privacy masks, rotation, subtitles and retiming) are edits.
+        filters = _split_top_level_commas(value)
+        if not filters or ";" in value or any(
+            part.partition("=")[0].strip().lower() not in ("scale", "hqdn3d", "null")
+            for part in filters
+        ):
+            return True
+
+    profile = profile if isinstance(profile, dict) else {}
+    def tracks(key):
+        rows = profile.get(key)
+        return rows if isinstance(rows, (list, tuple)) else []
+
+    video = tracks("video_streams")
+    audio = tracks("audio_streams")
+    subtitles = tracks("subtitle_streams")
+    streams = tracks("streams")
+    if not mappings:
+        return any(len(rows) > 1 for rows in (video, audio, subtitles)) or any(
+            isinstance(stream, dict) and stream.get("codec_type") in ("attachment", "data")
+            for stream in streams
+        )
+
+    routine = {"0", "0:v", "0:V", "0:v:0", "0:V:0", "0:a", "0:s", "0:d", "0:t"}
+    if len(set(mappings)) != len(mappings) or any(spec not in routine for spec in mappings):
+        return True
+    if "0" in mappings:
+        return len(mappings) != 1
+    video_maps = [spec for spec in mappings if spec.startswith(("0:v", "0:V"))]
+    if len(video_maps) != 1:
+        return True
+    if video_maps[0].endswith(":0") and len(video) > 1:
+        return True
+    if video_maps[0].startswith("0:V") and any(
+        isinstance(stream, dict) and isinstance(stream.get("disposition"), dict)
+        and stream["disposition"].get("attached_pic")
+        for stream in streams
+    ):
+        return True
+    if "0:a" not in mappings and (audio or "audio_streams" not in profile):
+        return True
+    if "0:s" not in mappings and subtitles:
+        return True
+    for stream in streams:
+        if not isinstance(stream, dict):
+            continue
+        kind = stream.get("codec_type")
+        if (kind == "attachment" and "0:t" not in mappings) or (kind == "data" and "0:d" not in mappings):
+            return True
+    return False
+
+
 def _size_guard_preserves_transformations(ctx, cmd=None):
     """Do not replace output when source substitution would undo requested edits."""
     from bot.workers.encoders.encode import _cmd_tokens
@@ -65,6 +135,7 @@ def _size_guard_preserves_transformations(ctx, cmd=None):
         or getattr(resume, "delivered", None)
         or decisions.get("command_trim")
         or command_edits
+        or _manual_command_edits(tokens, getattr(ctx, "_src_meta", None) or {})
         or _preserve_generated_or_uploaded_subtitle(ctx)
         or decisions.get("container_fastpath")
         or decisions.get("source_substitution_blocked")

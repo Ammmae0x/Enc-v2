@@ -111,3 +111,32 @@ def test_checkpoint_recheck_refreshes_identity_and_receipts():
     assert ctx.resume.stage == "MUXED"
     assert ctx.resume.output == "new.mkv"
     assert ctx.resume.delivered == {"telegram"}
+
+
+@pytest.mark.parametrize("flags,profile,expected", [
+    (["-vf", "crop=160:90"], {}, True),
+    (["-vf=drawbox=x=0:y=0:w=50:h=50:color=black:t=fill"], {}, True),
+    (["-vf:0", "subtitles=private.srt"], {}, True),
+    (["-vf", "hflip"], {}, True),
+    (["-vf", "scale=320:180;drawbox=x=0:y=0:w=10:h=10"], {}, True),
+    (["-vf", "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos,hqdn3d=1.2:1.2:4:4"], {}, False),
+    (["-map", "0:v:0", "-map", "0:a:1"], {}, True),
+    (["-map", "0:v:0", "-map", "0:2"], {}, True),
+    (["-map", "0:v:0"], {"audio_streams": [{}]}, True),
+    (["-map", "0:v:0"], {"audio_streams": []}, False),
+    (["-map", "0:V:0?", "-map", "0:a?"], {"video_streams": [{}], "audio_streams": [{}]}, False),
+    (["-map", "0:V:0?", "-map", "0:a?"], {"subtitle_streams": [{}]}, True),
+    (["-map", "0:V:0?", "-map", "0:a?"], {"video_streams": [{}, {}]}, True),
+    (["-map", "0:v", "-map", "0:v:0", "-map", "0:a?"], {}, True),
+    (["-map", "0"], {"audio_streams": [{}, {}]}, False),
+    ([], {"audio_streams": [{}, {}]}, True),
+    ([], {"streams": [{"codec_type": "attachment"}]}, True),
+])
+def test_custom_video_filters_and_stream_selection_are_not_substituted(flags, profile, expected):
+    ctx = _ctx(
+        policies={"size_guard_policy": "upload_original"},
+        cmd="ffmpeg -i source.mkv -c:v libx265 -crf 26 out.mkv",
+        _src_meta=profile,
+    )
+    command = ["ffmpeg", "-i", "source.mkv", *flags, "-c:v", "libx265", "-crf", "26", "out.mkv"]
+    assert worker._size_guard_policy(ctx, command) == ("warn" if expected else "upload_original")

@@ -691,7 +691,9 @@ class UploadPipelineManager:
         from bot.utils.journal_utils import clear_checkpoint, record_checkpoint
         from bot.utils.track_utils import clear_job_map_override
         from bot.workers.auto import transcode as _tc
+        from .transcode_retry import reset_terminal_receipt, terminal_retirement_guard
 
+        reset_terminal_receipt()
         forward_task: asyncio.Task | None = None
         preserve_for_retry = False
         cancelled_by_shutdown = False
@@ -703,7 +705,7 @@ class UploadPipelineManager:
             retirement_pending = True
             from bot.utils.queue_utils import QueueSnapshot
 
-            async with queue_lock, batch_lock:
+            async with queue_lock, batch_lock, terminal_retirement_guard(ctx.queue_id):
                 before = QueueSnapshot(deleting=True)
                 _tc.skip(ctx.queue_id, force=True, touch_ejob=False, defer_completion=True)
                 _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)

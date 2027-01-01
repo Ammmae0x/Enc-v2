@@ -148,6 +148,8 @@ from .transcode_prep import (
     telegram_media_dc,
 )
 from .transcode_retry import (
+    reset_terminal_receipt,
+    terminal_retirement_guard,
     FailedRecordPersistenceError,
     _deserialize_failed_job_record,
     _job_failure_scopes,
@@ -201,7 +203,7 @@ async def retire_job(ctx, *, force=True):
     from bot.workers.uploaders.receipts import remove_finished_selection
 
     qid = ctx.queue_id
-    async with queue_lock, batch_lock:
+    async with queue_lock, batch_lock, terminal_retirement_guard(qid):
         before = QueueSnapshot(deleting=True)
         previous_pass = copy.copy(ejob.ins), ejob.busy, einfo.batch
         was_queued = qid in before.queue
@@ -506,6 +508,7 @@ async def thing():
     """Run one job. A stage returns True only when its successor should run."""
     from . import job_control, transcode_download, transcode_encode, transcode_post
 
+    reset_terminal_receipt()
     ctx = TranscodeJob()
     try:
         if not await job_control.run(ctx, "download", transcode_download.acquire):

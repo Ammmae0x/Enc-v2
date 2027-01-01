@@ -1209,3 +1209,104 @@ async def test_thing_top_level_exception_preserves_output_and_checkpoint_on_pers
     assert dl_file.exists()
     assert journal_utils.load_valid_checkpoint(qid, pass_index=0, source_name="dl_top.mkv") is not None
     pause.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("store", ["failed_jobs", "quarantine"])
+async def test_newer_ack_cannot_retire_job_after_terminal_receipt_disappears(
+    isolated_durability_state, monkeypatch, store
+):
+    """A coalesced newer write can succeed without retaining the failed receipt."""
+    qid = (-100, 990)
+    entry = _make_job_entry("receipt.mkv")
+    _bot.queue[qid] = entry
+    monkeypatch.setattr(db_utils, "database", "mongodb://synthetic.local/test")
+    monkeypatch.setattr(db_utils, "save2db2", AsyncMock(return_value=True))
+    monkeypatch.setattr(tc.entime, "pause_indefinitely", Mock())
+    retired = AsyncMock(return_value=True)
+    monkeypatch.setattr(tc, "save2db_queue_and_batches", retired)
+
+    if store == "quarantine":
+        monkeypatch.setattr(_bot, "quarantine_max_failures", 1)
+        await retry.record_failure(qid, "receipt.mkv", "Invalid data found when processing input",
+                                   job_val=entry, err_type="INPUT_INVALID")
+        assert quarantine_utils.key(qid) in _bot.quarantine
+        _bot.quarantine.clear()
+    else:
+        await retry.record_failure(qid, "receipt.mkv", "Download timed out",
+                                   job_val=entry, err_type="DOWNLOAD")
+        assert _bot.failed_jobs
+        _bot.failed_jobs.clear()
+
+    generation = db_utils.schedule_mongo_mirror("{}" if store == "quarantine" else "[]", store)
+    assert await db_utils.await_mongo_mirror_ack(store, generation)
+    assert db_utils.mongo_mirror_status(store) == "acknowledged"
+    ctx = tc.TranscodeJob()
+    ctx.queue_id = qid
+    with pytest.raises(retry.FailedRecordPersistenceError, match="changed before queue retirement"):
+        await tc.retire_job(ctx)
+    assert qid in _bot.queue
+    retired.assert_not_awaited()
+    tc.entime.pause_indefinitely.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+async def test_retirement_guard_keeps_config_locked_until_queue_commit(
+    isolated_durability_state, monkeypatch
+):
+    from bot import config_lock
+
+    qid = (-100, 991)
+    entry = _make_job_entry("receipt.mkv")
+    _bot.queue[qid] = entry
+    monkeypatch.setattr(db_utils, "database", "mongodb://synthetic.local/test")
+    monkeypatch.setattr(db_utils, "save2db2", AsyncMock(return_value=True))
+    await retry.record_failure(qid, "receipt.mkv", "Download timed out", job_val=entry,
+                               err_type="DOWNLOAD")
+    entered = asyncio.Event()
+
+    async def clear():
+        async with config_lock:
+            entered.set()
+            _bot.failed_jobs.clear()
+
+    async with retry.terminal_retirement_guard(qid):
+        competing = asyncio.create_task(clear())
+        await asyncio.sleep(0)
+        assert not entered.is_set()
+        assert _bot.failed_jobs
+    await competing
+    assert entered.is_set()
+
+
+@pytest.mark.asyncio
+async def test_pending_newer_mirror_blocks_retirement_without_cancelling_mirror(
+    isolated_durability_state, monkeypatch
+):
+    qid = (-100, 992)
+    entry = _make_job_entry("receipt.mkv")
+    _bot.queue[qid] = entry
+    monkeypatch.setattr(db_utils, "database", "mongodb://synthetic.local/test")
+    monkeypatch.setattr(db_utils, "save2db2", AsyncMock(return_value=True))
+    await retry.record_failure(qid, "receipt.mkv", "Download timed out",
+                               job_val=entry, err_type="DOWNLOAD")
+    release = asyncio.Event()
+
+    async def delayed_write(*args):
+        await release.wait()
+        return True
+
+    monkeypatch.setattr(db_utils, "save2db2", delayed_write)
+    monkeypatch.setattr(tc.entime, "pause_indefinitely", Mock())
+    generation = db_utils.schedule_mongo_mirror("newer", "failed_jobs")
+    try:
+        with pytest.raises(retry.FailedRecordPersistenceError, match="changed before queue retirement"):
+            async with retry.terminal_retirement_guard(qid):
+                pytest.fail("Unacknowledged latest snapshot permitted retirement")
+        assert qid in _bot.queue
+        assert _bot.failed_jobs
+        state = db_utils._mirror_states[asyncio.get_running_loop()]["failed_jobs"]
+        assert state.task is not None and not state.task.cancelled()
+    finally:
+        release.set()
+        assert await db_utils.await_mongo_mirror_ack("failed_jobs", generation)

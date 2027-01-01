@@ -226,6 +226,7 @@ def format_retention_report(report):
 async def run_retention_command(event, args, client, facade):
     """Use only the existing authorized media acquisition path; no Apply."""
     from bot.utils.av1_resolution_preview import run_av1_resolution_window
+    from bot.utils.av1_resolution_stage import RetentionSourceProfileError
 
     try:
         offset, pos, candidate_profile, metric_workers, fps, reference_profile, source_profile = parse_retention_options(args)
@@ -259,6 +260,13 @@ async def run_retention_command(event, args, client, facade):
         await show("<b>AV1 retention deferred.</b> Insufficient verified optional-probe RAM. Active encoder unchanged.")
     except TimeoutError:
         await show("<b>AV1 retention timed out.</b> Incomplete evidence is not a pass. Active encoder unchanged.")
+    except RetentionSourceProfileError as exc:
+        reasons = {
+            "aspect_missing": "Original source does not explicitly declare its sample aspect ratio.",
+            "aspect_not_square": "Original source does not declare square pixels (1:1).",
+        }
+        reason = reasons.get(exc.reason, "Original source profile was not qualified.")
+        await show("<b>AV1 retention unavailable.</b> " + reason + " Active encoder unchanged.")
     except (OSError, ValueError):
         await show("<b>AV1 retention unavailable.</b> Source or measurement witness was not qualified. Active encoder unchanged.")
     except Exception:

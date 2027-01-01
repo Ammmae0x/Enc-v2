@@ -937,13 +937,6 @@ class UploadPipelineManager:
                         pass
                     return
 
-                from bot.workers.uploaders.coordinator import (
-                    cleanup_split_upload_state,
-                )
-
-                await cleanup_split_upload_state(
-                    ctx.cancel_token or ctx.enc_id, ctx.out, ctx.target_chat_id
-                )
                 LOGS.error(f"[pipeline] ALL UPLOADS FAILED | {err_detail}")
                 await _tc.record_failure(
                     ctx.queue_id,
@@ -976,6 +969,13 @@ class UploadPipelineManager:
                 except Exception:
                     pass
                 if await retire_job():
+                    from bot.workers.uploaders.coordinator import (
+                        cleanup_split_upload_state,
+                    )
+
+                    await cleanup_split_upload_state(
+                        ctx.cancel_token or ctx.enc_id, ctx.out, ctx.target_chat_id
+                    )
                     await self._maybe_send_quiet_followups(ctx, _tc)
                 return
 
@@ -1379,45 +1379,58 @@ class UploadPipelineManager:
             raise
 
         except Exception as exc:
+            from bot.utils.db_utils import QueueWriteUnknown
             from bot.workers.uploaders.receipts import DeliverySettlementError
             from .transcode_retry import FailedRecordPersistenceError
 
-            if isinstance(exc, (DeliverySettlementError, FailedRecordPersistenceError)):
+            if isinstance(exc, (DeliverySettlementError, FailedRecordPersistenceError, QueueWriteUnknown)):
                 LOGS.warning("[pipeline] %s", exc)
                 preserve_for_retry = True
                 self._ensure_checkpoint_preserved(ctx)
                 return
             await _tc.logger(exc)
-            if retirement_pending or str(exc) == "Database refused retry":
+            if retirement_pending or str(exc) in ("Database refused retry", "Database refused retirement"):
                 preserve_for_retry = True
                 if self._preserve_checkpoints_on_cancel:
                     self._ensure_checkpoint_preserved(ctx)
                 LOGS.warning(
                     f"[pipeline] Preserving Stage 3 job {ctx.queue_id} after post-upload/retry-DB error: {exc}"
                 )
-            elif await _tc.schedule_retry(ctx.queue_id, type(exc).__name__, include_batches=True):
-                preserve_for_retry = True
-                self._ensure_checkpoint_preserved(ctx)
-                await file_io(_tc.s_remove, ctx.thumb_path)
-                LOGS.warning(
-                    f"[pipeline] Preserving Stage 3 job {ctx.queue_id} & ENCODED checkpoint after error: {exc}"
-                )
             else:
                 try:
-                    await _tc.record_failure(
-                        ctx.queue_id,
-                        ctx.name,
-                        f"{type(exc).__name__}: {exc}",
-                        job_val=ctx.job_val,
-                        timeline_job_id=ctx.enc_id,
-                        err_type=type(exc).__name__,
+                    scheduled_retry = await _tc.schedule_retry(
+                        ctx.queue_id, type(exc).__name__, include_batches=True
                     )
-                except FailedRecordPersistenceError:
+                except Exception as retry_exc:
                     preserve_for_retry = True
                     self._ensure_checkpoint_preserved(ctx)
+                    LOGS.warning(
+                        f"[pipeline] Preserving Stage 3 job {ctx.queue_id} after retry persistence error: {retry_exc}"
+                    )
                     return
-                _tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=False, name=ctx.name)
-                await retire_job()
+                if scheduled_retry:
+                    preserve_for_retry = True
+                    self._ensure_checkpoint_preserved(ctx)
+                    await file_io(_tc.s_remove, ctx.thumb_path)
+                    LOGS.warning(
+                        f"[pipeline] Preserving Stage 3 job {ctx.queue_id} & ENCODED checkpoint after error: {exc}"
+                    )
+                else:
+                    try:
+                        await _tc.record_failure(
+                            ctx.queue_id,
+                            ctx.name,
+                            f"{type(exc).__name__}: {exc}",
+                            job_val=ctx.job_val,
+                            timeline_job_id=ctx.enc_id,
+                            err_type=type(exc).__name__,
+                        )
+                    except (FailedRecordPersistenceError, QueueWriteUnknown):
+                        preserve_for_retry = True
+                        self._ensure_checkpoint_preserved(ctx)
+                        return
+                    _tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=False, name=ctx.name)
+                    await retire_job()
 
         finally:
             cleanup_video_cover(ctx.video_cover_override)

@@ -145,7 +145,10 @@ async def record_success(qid):
     from bot.utils.backup_utils import change_config
 
     if _bot.quarantine:
-        await change_config("quarantine", success, qid)
+        try:
+            await change_config("quarantine", success, qid)
+        except Exception as exc:
+            LOG.warning("Could not persist quarantine success reset: %s", exc)
 
 
 def error_group(record):

@@ -1,7 +1,7 @@
 """Exact rational clocks for the explicitly selected MP4 retention report.
 
 No normal encoding or adaptive-preview behavior changes. The initial MP4
-recipe is qualified only for measured H.264 8-bit 1080p30 and native HEVC10 1080p24 sources.
+recipe is qualified only for measured H.264 8-bit 1080p25/30 and native HEVC10 1080p24 sources.
 """
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ _RATE = re.compile(r"([1-9][0-9]{0,8})/([1-9][0-9]{0,8})", re.ASCII)
 def retention_container(container, fps, source_profile):
     if not isinstance(container, str) or container not in ("mkv", "mp4"):
         raise ValueError("Unknown retention sample container")
-    if container == "mp4" and (type(fps) is not int or (source_profile, fps) not in (("h264-8bit", 30), ("hevc10", 24))):
-        raise ValueError("MP4 retention requires native H.264 8-bit 30fps or HEVC10 24fps")
+    if container == "mp4" and (type(fps) is not int or (source_profile, fps) not in (("h264-8bit", 25), ("h264-8bit", 30), ("hevc10", 24))):
+        raise ValueError("MP4 retention requires native H.264 8-bit 25/30fps or HEVC10 24fps")
     return container
 
 
@@ -160,3 +160,4 @@ async def mp4_packet_bytes(path, runner, *, fps, file_bytes, source_profile="h26
             "-of", "json", "-i", str(path)]
     text, _ = await _run_bounded(argv, runner, floor=320, timeout=12.0, max_stdout=_MAX_PROBE_BYTES)
     return parse_mp4_packet_bytes(text, fps=fps, file_bytes=file_bytes, source_profile=source_profile)
+

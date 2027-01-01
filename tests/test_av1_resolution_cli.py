@@ -389,7 +389,7 @@ def test_mp4_container_explicit_only_for_measured_profile():
 
 @pytest.mark.parametrize("args", [
     "--offset 0 --container auto", "--offset 0 --container", "--offset 0 --container mp4 --container mkv",
-    "--offset 0 --container mp4 --fps 25", "--offset 0 --container mp4 --fps 24",
+    "--offset 0 --container mp4 --fps 25 --source-profile hevc10", "--offset 0 --container mp4 --fps 24",
 ])
 def test_invalid_mp4_container_args(args):
     with pytest.raises(ValueError):
@@ -441,3 +441,13 @@ def test_explicit_mp4_hevc10_24fps_report():
                   packet_size_status="passed")
     text = cli.format_retention_report(report)
     assert "96 frames" in text and "Native source: HEVC / yuv420p10le" in text and "PASS:" in text
+
+
+def test_explicit_mp4_25fps_h264_reference_and_packet_witness():
+    assert cli.parse_retention_options("--offset 16 --container mp4 --fps 25 --reference q26-la14 --candidate q40") == (
+        16, [], "q40", 2, 25, "q26-la14", "h264-8bit", "mp4")
+    report = _report(fps=25, reference="q26-la14")
+    report.update(container="mp4", reference_packet_bytes=450000, candidate_packet_bytes=350000,
+                  packet_size_status="passed")
+    text = cli.format_retention_report(report)
+    assert "100 frames" in text and "25fps" in text and "MP4 · exact rational clock" in text

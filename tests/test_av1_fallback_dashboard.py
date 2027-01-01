@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from bot.utils import av1_trial
-from bot.web.api_overview import _av1_fallback_summary, _nsfw_scan_summary
+from bot.web import api as web_api
+from bot.web import api_overview
 from bot.workers.auto import transcode_encode_exec
 
 
@@ -23,29 +24,29 @@ def _active(decisions, *, matching=True):
 def test_fallback_projection_is_fixed_and_attempt_bound(reason, expected):
     enc, owner = _active({"av1_trial_choice": "hevc", "av1_trial_fallback": "source_not_qualified",
                           "av1_trial_rejection": reason})
-    result = _av1_fallback_summary(enc, owner, "libx265")
+    result = api_overview._av1_fallback_summary(enc, owner, "libx265")
     assert result == ({"fallback": "source_not_qualified", "reason": expected}
                       if expected else {"fallback": "source_not_qualified"})
-    assert _av1_fallback_summary(enc, owner, "libsvtav1") is None
-    assert _av1_fallback_summary(enc, owner, None) is None
+    assert api_overview._av1_fallback_summary(enc, owner, "libsvtav1") is None
+    assert api_overview._av1_fallback_summary(enc, owner, None) is None
     other, unrelated = _active(owner.job.decisions, matching=False)
-    assert _av1_fallback_summary(other, unrelated, "libx265") is None
+    assert api_overview._av1_fallback_summary(other, unrelated, "libx265") is None
     owner.job._id = "stale-attempt"
-    assert _av1_fallback_summary(enc, owner, "libx265") is None
+    assert api_overview._av1_fallback_summary(enc, owner, "libx265") is None
     owner.job._id = "attempt"
     owner.stage = "download"
-    assert _av1_fallback_summary(enc, owner, "libx265") is None
+    assert api_overview._av1_fallback_summary(enc, owner, "libx265") is None
 
 
 def test_late_and_non_trial_projection():
     for fallback in ("ladder", "late_recipe_not_qualified"):
         enc, owner = _active({"av1_trial_choice": "hevc", "av1_trial_fallback": fallback,
                               "av1_trial_rejection": "frame_rate"})
-        assert _av1_fallback_summary(enc, owner, "libx265") == {"fallback": fallback}
+        assert api_overview._av1_fallback_summary(enc, owner, "libx265") == {"fallback": fallback}
     for decisions in ({}, {"av1_trial_choice": "av1", "av1_trial_fallback": "source_not_qualified"},
                       {"av1_trial_choice": "hevc", "av1_trial_fallback": "other"}):
         enc, owner = _active(decisions)
-        assert _av1_fallback_summary(enc, owner, "libx265") is None
+        assert api_overview._av1_fallback_summary(enc, owner, "libx265") is None
 
 
 @pytest.mark.asyncio
@@ -80,4 +81,4 @@ async def test_selection_retains_fixed_source_reason_and_clears_stale(monkeypatc
 ])
 def test_only_valid_unscored_incomplete_coverage_is_projected(scan, expected):
     enc, current = _active({"nsfw_scan":scan})
-    assert _nsfw_scan_summary(enc, current) == expected
+    assert web_api._nsfw_scan_summary(enc, current) == expected

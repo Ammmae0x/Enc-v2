@@ -1203,3 +1203,23 @@ def test_disallowed_methods_bodies_and_cross_origin_307_redirect_blocked(monkeyp
     with pytest.raises(PermissionError):
         h.https_open(urllib.request.Request(ORIGIN + "/x", data=b"leak", method="GET"))
     assert opened == []
+
+
+@pytest.mark.parametrize("marker_key", ssm.AUTH_META_KEYS)
+@pytest.mark.parametrize("malformed", [False, None, "", 0])
+def test_partial_or_malformed_auth_marker_never_selects_public_mode(marker_key, malformed):
+    marker = {marker_key: malformed}
+    store = ssm.SourceSessionStore()
+    assert not ssm.is_queue_meta_auth_required({"priority": 1})
+    assert store.checkout_for_queue_job((900, 1), ORIGIN + "/video") is None
+    assert ssm.is_queue_meta_auth_required(marker)
+    with pytest.raises(ssm.SourceSessionError) as exc:
+        store.checkout_for_queue_job(
+            (900, 1),
+            ORIGIN + "/video",
+            auth_required=ssm.is_queue_meta_auth_required(marker),
+            expected_origin=marker.get(ssm.AUTH_REQUIRED_ORIGIN_KEY),
+            expected_method=marker.get(ssm.AUTH_REQUIRED_METHOD_KEY),
+            expected_job_id=marker.get(ssm.AUTH_REQUIRED_JOB_KEY),
+        )
+    assert exc.value.code == "authorization_required"

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1020" height="440" viewBox="0 0 1020 440" role="img" aria-labelledby="t d">
+<title id="t">One-worker retention timing proof</title>
+<desc id="d">The 35-second individual metric deadline aborted at 98.37 seconds; with a 55-second individual deadline all four metrics completed by 188.736 seconds under the unchanged 210-second total cap. The completed result is a quality rejection.</desc>
+<rect width="1020" height="440" rx="18" fill="#101a2b"/>
+<g font-family="Arial,Helvetica,sans-serif" fill="#eaf0fc">
+<text x="38" y="46" font-size="27" font-weight="700">One-worker AV1 retention: complete evidence</text>
+<text x="38" y="73" font-size="15" fill="#acbdd6">Actual local report orchestration · controlled 1080p30 · no Railway admission claim</text>
+<rect x="38" y="99" width="944" height="193" rx="12" fill="#1b2940"/>
+<text x="58" y="130" font-size="15" font-weight="700">End-to-end stage context, seconds</text>
+<g fill="#90a5c2" font-size="12"><text x="217" y="153">0</text><text x="392" y="153">60</text><text x="585" y="153">120</text><text x="779" y="153">180</text><text x="880" y="153">210</text></g>
+<path d="M223 160 H899 M899 158 V273" stroke="#7b91ae" fill="none" stroke-dasharray="4 4"/>
+<text x="58" y="190" font-size="14">35 s per metric</text><rect x="223" y="175" width="317" height="25" rx="5" fill="#ed8d75"/><text x="554" y="193" font-size="15">98.370 s · TIMEOUT</text>
+<text x="58" y="244" font-size="14">55 s per metric</text><rect x="223" y="229" width="607" height="25" rx="5" fill="#6ac9ad"/><text x="586" y="247" font-size="15" fill="#102925" font-weight="700">188.736 s · COMPLETE</text>
+<text x="899" y="278" text-anchor="end" font-size="12" fill="#acbdd6">unchanged 210 s cap</text>
+<rect x="38" y="311" width="944" height="94" rx="12" fill="#183342"/>
+<text x="58" y="343" font-size="16" font-weight="700" fill="#96e4be">0/4 → 4/4 complete metrics · 11 decision fields matched independent proof</text>
+<text x="58" y="370" font-size="15">Complete outcome: REJECT (strict SSIM, weak-frame, banding). Same memory floors, quality gates and production settings.</text>
+<text x="58" y="392" font-size="12" fill="#acbdd6">Longer completed measurement, not a speedup. Largest child RSS 379.3 → 379.8 MiB; not aggregate Railway RAM.</text>
+</g></svg>

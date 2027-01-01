@@ -69,6 +69,8 @@ def _fake_tools(monkeypatch, tmp_path, *, failure=None, fps=30, source_profile="
         elif "libsvtav1" in argv:
             Path(argv[-1]).write_bytes(b"b" * (101 if failure == "size" else 95))
         else:
+            if failure == "metric_timeout":
+                raise TimeoutError("metric deadline")
             graph = argv[argv.index("-filter_complex") + 1]
             candidate = "candidate-retention" in graph
             secondary = "retention-vmaf1" in graph
@@ -130,6 +132,7 @@ def test_runner_decision_never_selects_codec(monkeypatch, tmp_path, failure, sta
     assert result["candidate_profile"] == "q43.75" and result["candidate_crf"] == "43.75"
     assert result["metric_workers"] == 2
     assert [kw["floor"] for _, kw in calls] == [768, 800, 768, 768, 768, 768]
+    assert [kw["timeout"] for _, kw in calls] == [40, 80, 35, 35, 35, 35]
     assert len(prepared) == 1
     assert not any(kw.get("strict_stderr", False) for _, kw in calls[:2])
     assert all(kw.get("strict_stderr", False) for _, kw in calls[2:])
@@ -165,7 +168,7 @@ def test_fixed_q40_and_one_metric_worker_preserve_the_stage_gates(monkeypatch, t
     for argv, kw in calls[2:]:
         graph = argv[argv.index("-filter_complex") + 1]
         assert "n_threads=1:" in graph and ":n_subsample=1:" in graph
-        assert kw["floor"] == 768 and kw["timeout"] == 35
+        assert kw["floor"] == 768 and kw["timeout"] == 55
     assert not list(tmp_path.iterdir())
 
 
@@ -215,3 +218,12 @@ def test_opt_in_hevc10_24fps_runner_keeps_all_gates(monkeypatch, tmp_path):
     assert all(argv[argv.index("-g") + 1] == "96" for argv, _ in calls[:2])
     assert [kw["floor"] for _, kw in calls] == [768, 800, 768, 768, 768, 768]
     assert len(prepared) == 1 and not list(tmp_path.iterdir())
+
+
+def test_one_metric_worker_still_fails_closed_on_deadline(monkeypatch, tmp_path):
+    calls, _ = _fake_tools(monkeypatch, tmp_path, failure="metric_timeout")
+    with pytest.raises(TimeoutError, match="metric deadline"):
+        asyncio.run(preview.run_av1_resolution_window("source.mkv", tmp_path, 16, metric_workers=1))
+    assert [kw["timeout"] for _, kw in calls] == [40, 80, 55]
+    assert calls[-1][1]["floor"] == 768
+    assert not list(tmp_path.iterdir())

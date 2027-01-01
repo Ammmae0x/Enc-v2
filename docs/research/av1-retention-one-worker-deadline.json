@@ -1,0 +1,299 @@
+{
+  "baseline": {
+    "mode": "baseline",
+    "events": [
+      {
+        "kind": "ffprobe",
+        "floor": 320,
+        "timeout": 12,
+        "elapsed": 1.538,
+        "peak_kib": 54132,
+        "rc": 0
+      },
+      {
+        "kind": "ffv1",
+        "floor": 768,
+        "timeout": 30,
+        "elapsed": 4.606,
+        "peak_kib": 151948,
+        "rc": 0
+      },
+      {
+        "kind": "ffprobe",
+        "floor": 320,
+        "timeout": 12,
+        "elapsed": 2.996,
+        "peak_kib": 37508,
+        "rc": 0
+      },
+      {
+        "kind": "framehash",
+        "floor": 768,
+        "timeout": 15,
+        "elapsed": 2.766,
+        "peak_kib": 107544,
+        "rc": 0
+      },
+      {
+        "kind": "framehash",
+        "floor": 768,
+        "timeout": 15,
+        "elapsed": 3.327,
+        "peak_kib": 91588,
+        "rc": 0
+      },
+      {
+        "kind": "x265",
+        "floor": 768,
+        "timeout": 40,
+        "elapsed": 9.915,
+        "peak_kib": 363740,
+        "rc": 0
+      },
+      {
+        "kind": "ffprobe",
+        "floor": 320,
+        "timeout": 12,
+        "elapsed": 1.753,
+        "peak_kib": 53056,
+        "rc": 0
+      },
+      {
+        "kind": "svt",
+        "floor": 768,
+        "timeout": 80,
+        "elapsed": 34.392,
+        "peak_kib": 388444,
+        "rc": 0
+      },
+      {
+        "kind": "ffprobe",
+        "floor": 320,
+        "timeout": 12,
+        "elapsed": 1.894,
+        "peak_kib": 74392,
+        "rc": 0
+      },
+      {
+        "kind": "metric",
+        "timeout": 35,
+        "elapsed": 35.072,
+        "failure": "TimeoutError"
+      }
+    ],
+    "result": {
+      "status": "incomplete",
+      "type": "TimeoutError",
+      "error": ""
+    },
+    "total_sec": 98.37
+  },
+  "extended-metric": {
+    "mode": "extended-metric",
+    "events": [
+      {
+        "kind": "ffprobe",
+        "floor": 320,
+        "timeout": 12,
+        "elapsed": 2.43,
+        "peak_kib": 54264,
+        "rc": 0
+      },
+      {
+        "kind": "ffv1",
+        "floor": 768,
+        "timeout": 30,
+        "elapsed": 4.847,
+        "peak_kib": 151780,
+        "rc": 0
+      },
+      {
+        "kind": "ffprobe",
+        "floor": 320,
+        "timeout": 12,
+        "elapsed": 3.936,
+        "peak_kib": 37576,
+        "rc": 0
+      },
+      {
+        "kind": "framehash",
+        "floor": 768,
+        "timeout": 15,
+        "elapsed": 4.164,
+        "peak_kib": 107560,
+        "rc": 0
+      },
+      {
+        "kind": "framehash",
+        "floor": 768,
+        "timeout": 15,
+        "elapsed": 2.542,
+        "peak_kib": 94248,
+        "rc": 0
+      },
+      {
+        "kind": "x265",
+        "floor": 768,
+        "timeout": 40,
+        "elapsed": 10.147,
+        "peak_kib": 364664,
+        "rc": 0
+      },
+      {
+        "kind": "ffprobe",
+        "floor": 320,
+        "timeout": 12,
+        "elapsed": 0.848,
+        "peak_kib": 52852,
+        "rc": 0
+      },
+      {
+        "kind": "svt",
+        "floor": 768,
+        "timeout": 80,
+        "elapsed": 37.289,
+        "peak_kib": 388952,
+        "rc": 0
+      },
+      {
+        "kind": "ffprobe",
+        "floor": 320,
+        "timeout": 12,
+        "elapsed": 1.194,
+        "peak_kib": 73784,
+        "rc": 0
+      },
+      {
+        "kind": "metric",
+        "floor": 768,
+        "timeout": 55,
+        "elapsed": 34.995,
+        "peak_kib": 333916,
+        "rc": 0
+      },
+      {
+        "kind": "metric",
+        "floor": 768,
+        "timeout": 55,
+        "elapsed": 18.212,
+        "peak_kib": 311488,
+        "rc": 0
+      },
+      {
+        "kind": "metric",
+        "floor": 768,
+        "timeout": 55,
+        "elapsed": 46.935,
+        "peak_kib": 361528,
+        "rc": 0
+      },
+      {
+        "kind": "metric",
+        "floor": 768,
+        "timeout": 55,
+        "elapsed": 21.115,
+        "peak_kib": 343780,
+        "rc": 0
+      }
+    ],
+    "result": {
+      "status": "complete",
+      "report": {
+        "status": "rejected",
+        "weak_frames": 0,
+        "worst_second_delta": {
+          "vmaf": 2.5656928333333333,
+          "float_ssim": -0.00009296666666666667,
+          "psnr_y": 1.0330899333333334,
+          "psnr_cb": 1.4041973333333333,
+          "psnr_cr": 1.3096157666666666,
+          "vmaf_v1": 1.4450413
+        },
+        "mean_delta": {
+          "vmaf": 2.881707216666667,
+          "float_ssim": -0.00006335833333333333,
+          "psnr_y": 1.0883647416666666,
+          "psnr_cb": 1.5025575833333333,
+          "psnr_cr": 1.3767246916666667,
+          "vmaf_v1": 1.7286570833333332
+        },
+        "negative_second_windows": {
+          "vmaf": 0,
+          "float_ssim": 4,
+          "psnr_y": 0,
+          "psnr_cb": 0,
+          "psnr_cr": 0,
+          "vmaf_v1": 0
+        },
+        "weak_frame_examples": [],
+        "negative_window_indices": {
+          "vmaf": [],
+          "float_ssim": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "psnr_y": [],
+          "psnr_cb": [],
+          "psnr_cr": [],
+          "vmaf_v1": []
+        },
+        "secondary_vmaf": {
+          "model": "vmaf_v1.0.16_3d0h",
+          "weak_frames": 1,
+          "weak_frame_examples": [
+            {
+              "frame": 0,
+              "delta": -2.044109
+            }
+          ]
+        },
+        "five_metric_status": "rejected",
+        "banding": {
+          "status": "rejected",
+          "mean_delta": -0.015345241666666667,
+          "worst_second_delta": 0.1327348,
+          "positive_window_indices": [
+            0,
+            3
+          ],
+          "no_reference_mean_delta": -0.015509975
+        },
+        "display_shape": [
+          1920,
+          1080
+        ],
+        "reference_shape": [
+          1280,
+          720
+        ],
+        "candidate_shape": [
+          1600,
+          900
+        ],
+        "size_status": "passed",
+        "quality_status": "rejected",
+        "sample_offset": 0,
+        "sample_seconds": 4,
+        "reference_bytes": 756890,
+        "candidate_bytes": 401288,
+        "reference_encode_seconds": 10.147418864999054,
+        "candidate_encode_seconds": 37.28896162300043,
+        "stage_bytes": 17755417,
+        "report_only": true,
+        "candidate_profile": "q43.75",
+        "candidate_crf": "43.75",
+        "metric_workers": 1,
+        "fps": 30,
+        "sample_frames": 120,
+        "reference_profile": "q26-la14",
+        "reference_crf": "26",
+        "reference_lookahead": 14,
+        "reference_filter_threads": 2,
+        "source_profile": "h264-8bit"
+      }
+    },
+    "total_sec": 188.736
+  }
+}

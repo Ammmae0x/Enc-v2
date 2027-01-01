@@ -458,6 +458,31 @@ def _prepare_only(mode):
     print(json.dumps({"prepared": True}))
 
 
+def _scan_frames(model, source, timestamps, deadline, mode, *, probe_only=False):
+    """Reserve inference time before spending the full decode budget.
+
+    The thorough model has the larger runtime/session setup cost. Both
+    phases remain sequential under the original process and time limits.
+    """
+    global _phase
+    _phase = "frame_extract"
+    started = time.monotonic()
+    # Keep the existing balanced plan; thorough needs enough time for cold
+    # runtime construction and at least some inference after slow seeks.
+    reserve = 5 if mode == "thorough" else 2
+    frames = ([bytes((127,)) * FRAME_BYTES] if probe_only
+              else _extract(source, timestamps, deadline - reserve))
+    extracted = time.monotonic()
+    scores, errors = _scores(model, frames, deadline) if frames else ([], 0)
+    finished = time.monotonic()
+    return {
+        "scores": scores, "decoded": len(frames), "inference_errors": errors,
+        "extract_seconds": round(max(0, extracted - started), 3),
+        "runtime_inference_seconds": round(max(0, finished - extracted), 3),
+        "deadline_exhausted": len(scores) < len(frames) and finished >= deadline,
+    }
+
+
 def main():
     global _phase
     _phase = "setup"
@@ -503,13 +528,11 @@ def main():
         return
     except Exception as exc:
         raise ModelUnavailable("model_prepare") from exc
-    _phase = "frame_extract"
     # One neutral in-memory image exercises the same real ONNX setup and
     # inference without opening or decoding any user media.
-    frames = [bytes((127,)) * FRAME_BYTES] if probe_only else _extract(source, timestamps, deadline - 2)
-    scores, errors = _scores(model, frames, deadline) if frames else ([], 0)
+    result = _scan_frames(model, source, timestamps, deadline, mode, probe_only=probe_only)
     _phase = "result"
-    print(json.dumps({"scores": scores, "decoded": len(frames), "inference_errors": errors,
+    print(json.dumps({**result,
                       "peak_rss_mib":
                       round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
                       "decoder_peak_rss_mib": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1)}))

@@ -234,6 +234,7 @@ async def crftest_cmd(event, args, client):
       retention --offset <seconds> [local path]  Report-only 1080p30 original-display 900p trial.
       retention --offset <seconds> --container mp4 [local path]  Exact native MP4-clock H.264 1080p30 report only.
       retention --offset <seconds> --container mp4 --fps 25 [local path]  Exact native H.264 1080p25 MP4 report only.
+      retention --offset <seconds> --container mp4 --fps 25 --reference q26-la14 --candidate q38.5 [local path]  Explicit scoped quality-margin sample.
       retention --offset <seconds> --container mp4 --fps 24 --source-profile hevc10 [local path]  Exact native HEVC10 24fps MP4 report only.
       retention --offset <seconds> --fps 24 --source-profile hevc10 [local path]  Native HEVC10 24fps report only.
       -n <points>                 Sample points across video (default 3)

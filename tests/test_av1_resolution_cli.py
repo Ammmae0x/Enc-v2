@@ -451,3 +451,31 @@ def test_explicit_mp4_25fps_h264_reference_and_packet_witness():
                   packet_size_status="passed")
     text = cli.format_retention_report(report)
     assert "100 frames" in text and "25fps" in text and "MP4 · exact rational clock" in text
+
+def test_q385_scope_is_explicit_and_report_identity_checked():
+    assert cli.parse_retention_options(
+        "--offset 16 --candidate q38.5 --container mp4 --fps 25 --reference q26-la14") == (
+        16, [], "q38.5", 2, 25, "q26-la14", "h264-8bit", "mp4")
+    report = _report(profile="q38.5", fps=25, reference="q26-la14")
+    report.update(container="mp4", reference_packet_bytes=450000, candidate_packet_bytes=350000,
+                  packet_size_status="passed")
+    text = cli.format_retention_report(report)
+    assert "Q38.5" in text and "100 frames" in text and "Active encoder and preset unchanged" in text
+    for field, wrong in [("container", "mkv"), ("fps", 30), ("reference_profile", "q28-la12")]:
+        altered = dict(report, **{field: wrong})
+        with pytest.raises(ValueError, match="Q38.5 retention requires"):
+            cli.format_retention_report(altered)
+    with pytest.raises(ValueError, match="Mismatched retention candidate identity"):
+        cli.format_retention_report(dict(report, candidate_crf="40"))
+
+
+@pytest.mark.parametrize("args", [
+    "--offset 16 --candidate q38.5",
+    "--offset 16 --candidate q38.5 --container mp4 --fps 25",
+    "--offset 16 --candidate q38.5 --fps 25 --reference q26-la14",
+    "--offset 16 --candidate q38.5 --container mp4 --fps 30 --reference q26-la14",
+    "--offset 16 --candidate q38.5 --container mp4 --fps 24 --source-profile hevc10 --reference q26-la14",
+])
+def test_q385_rejects_unmeasured_reference_container_or_cadence(args):
+    with pytest.raises(ValueError, match="Q38.5 retention requires"):
+        cli.parse_retention_options(args)

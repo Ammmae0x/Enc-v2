@@ -41,3 +41,6 @@ For the independently authored second clip, the selected source window and MP4 F
 Thus the holdout rejection is a real local banding result, not a container-overhead artifact. Q40 remains report-only; passing A does not validate B, other source styles, or whole-video production encoding.
 
 Validation: 275 isolated actual focused fixture cases passed, 6 environment-dependent cases omitted from the isolated harness; full dependency-backed CI is required before merge. No production deploy. The lab used FFmpeg 8.1.3/SVT-AV1 4.3, two pinned local cores; child RSS is not Railway aggregate memory. [Exact measurements, native-clock and byte witnesses, and authored fixture recipes](av1-retention-native-mp4-h264-25fps.json).
+
+
+See the separately scoped [Q38.5 quality-margin comparison](av1-retention-native-mp4-h264-25fps-q385.md): two controlled windows passed, including the Q40 holdout's banding rejection. Q40 remains a separately evaluated explicit option, and neither profile is a global preset.

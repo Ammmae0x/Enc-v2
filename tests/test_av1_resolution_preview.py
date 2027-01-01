@@ -277,3 +277,42 @@ def test_hevc10_mp4_explicit_report_keeps_both_size_gates(monkeypatch, tmp_path)
     assert all(argv[-3:-1] == ["-f", "mp4"] for argv, _ in calls[:2])
     assert [kw["timeout"] for _, kw in calls] == [40, 80, 55, 55, 55, 55]
     assert not list(tmp_path.iterdir())
+
+
+def test_q385_explicit_native25_mp4_keeps_admission_deadlines_and_packet_gate(monkeypatch, tmp_path):
+    calls, prepared = _fake_tools(monkeypatch, tmp_path, fps=25, container="mp4")
+    r = asyncio.run(preview.run_av1_resolution_window(
+        "source.mp4", tmp_path, 16, candidate_profile="q38.5", fps=25,
+        reference_profile="q26-la14", container="mp4"))
+    assert r["report_only"] is True and r["status"] == "full_sample_passed"
+    assert r["candidate_profile"] == "q38.5" and r["candidate_crf"] == "38.5"
+    assert r["sample_frames"] == 100 and r["packet_size_status"] == "passed"
+    assert r["reference_packet_bytes"] == 90 and r["candidate_packet_bytes"] == 85
+    ref, cand = calls[0][0], calls[1][0]
+    assert ref[ref.index("-crf") + 1] == "26"
+    assert cand[cand.index("-svtav1-params") + 1].startswith("crf=38.5:")
+    baseline = preview.retention_encode_argv("stage.mp4", "sample.mp4", candidate=True,
+        candidate_profile="q40", fps=25, reference_profile="q26-la14", container="mp4")
+    selected = preview.retention_encode_argv("stage.mp4", "sample.mp4", candidate=True,
+        candidate_profile="q38.5", fps=25, reference_profile="q26-la14", container="mp4")
+    assert selected == [x.replace("crf=40:", "crf=38.5:", 1) if x.startswith("crf=40:") else x for x in baseline]
+    assert [kw["timeout"] for _, kw in calls] == [40, 80, 35, 35, 35, 35]
+    assert [kw["floor"] for _, kw in calls] == [768, 800, 768, 768, 768, 768]
+    assert len(prepared) == 1 and not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("options", [
+    {"fps": 30, "container": "mp4", "reference_profile": "q26-la14"},
+    {"fps": 25, "container": "mkv", "reference_profile": "q26-la14"},
+    {"fps": 25, "container": "mp4", "reference_profile": "q28-la12"},
+    {"fps": 24, "container": "mp4", "source_profile": "hevc10", "reference_profile": "q26-la14"},
+])
+def test_q385_wrong_scope_refused_before_acquisition(monkeypatch, tmp_path, options):
+    calls, prepared = _fake_tools(monkeypatch, tmp_path)
+    with pytest.raises(ValueError, match="Q38.5 retention requires"):
+        asyncio.run(preview.run_av1_resolution_window(
+            "source.mp4", tmp_path, 16, candidate_profile="q38.5", **options))
+    with pytest.raises(ValueError, match="Q38.5 retention requires"):
+        preview.retention_encode_argv("stage.mp4", "candidate.mp4", candidate=True,
+                                      candidate_profile="q38.5", **options)
+    assert not calls and not prepared

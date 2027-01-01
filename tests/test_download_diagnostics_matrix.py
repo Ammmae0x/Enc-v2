@@ -25,6 +25,7 @@ from bot.workers.auto import transcode_retry as tr
         ("HTTP 403 Signature expired", 403, "expired_or_404", False),
         ("HTTP 403 NoSuchKey: object does not exist", 403, "expired_or_404", False),
         ("HTTP 403 rate limit exceeded", 403, "forbidden", False),
+        ("HTTP 403 login unavailable", 403, "forbidden", False),
         ("rate limit exceeded", None, "rate_limited", False),
         ("HTTP 403 Forbidden (datacenter IP blocked)", 403, "forbidden", False),
         ("Failed to load cookies file", None, "cookie_config_error", False),
@@ -39,6 +40,8 @@ from bot.workers.auto import transcode_retry as tr
         # Genuine access / block taxonomy
         ("Sign in to view this video", None, "cookie_required", True),
         ("HTTP 401 Unauthorized", 401, "auth_required", True),
+        ("Video behind a paywall; login required", None, "paywall", False),
+        ("Sign in to confirm your age", None, "age_verification_required", False),
         ("Geo-blocked in your region", None, "geo_blocked", False),
         ("Cloudflare Just a moment Turnstile challenge", None, "js_wall", False),
         ("Destination blocked by SSRF guard", None, "ssrf_blocked", False),

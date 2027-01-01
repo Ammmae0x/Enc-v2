@@ -168,6 +168,7 @@ def recovery_category(reason, err_type=""):
         # and region-restricted sources; none is a transient download fault.
         "cookie, login, or password required", "protected by a javascript/anti-bot challenge",
         "geo-blocked — this video is unavailable", "drm-protected media",
+        "paywall restriction", "age-verification restriction",
     )):
         return "auth_or_policy"
     if code in ("404", "410") or kind in ("SOURCE_GONE", "INPUT_INVALID", "DECODER_ERROR") or legacy == "PERMANENT_DOWNLOAD" or (
@@ -216,6 +217,8 @@ _SOURCE_ACCESS_PREFIXES = (
     "blocked by ssrf safety guard",
     "authentication required (http 401) — valid credentials or a public link",
     "access forbidden (http 403) — blocked by host",
+    "paywall restriction",
+    "age-verification restriction",
 )
 
 _LOGIN_ELIGIBLE_PREFIXES = (
@@ -232,12 +235,17 @@ def _canonical_source_access_reason(reason):
 
 
 def is_login_eligible_for_auth_session(record) -> bool:
-    """Return True only for genuine account/login/cookie/paywall/401 failures, never SSRF/geo/JS/DRM."""
+    """Return True only for genuine account/login/cookie/401 failures, never policy restrictions."""
     if not isinstance(record, dict):
         return False
     from bot.utils.download_errors import LOGIN_ELIGIBLE_CATEGORIES, NON_LOGIN_BLOCK_CATEGORIES
 
+    from bot.utils.media_registry import classify_media_error
+
     err_cat = str(record.get("error_category") or "").strip().lower()
+    classified = classify_media_error(str(record.get("reason") or ""))
+    if classified.get("category") in NON_LOGIN_BLOCK_CATEGORIES:
+        return False
     if err_cat in NON_LOGIN_BLOCK_CATEGORIES:
         return False
     if err_cat in LOGIN_ELIGIBLE_CATEGORIES:

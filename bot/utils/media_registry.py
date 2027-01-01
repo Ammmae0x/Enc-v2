@@ -3532,6 +3532,18 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
             "category": "js_wall",
             "summary": "Protected by a JavaScript/anti-bot challenge (public non-JS links only).",
         }
+    # Distinguish access restrictions from ordinary account authentication.
+    # The legacy canonical cookie message contains "non-paywalled" and is not
+    # itself evidence of a paywall.
+    if re.search(r"(?<!non-)\bpaywall(?:ed)?\b", low):
+        return {"category": "paywall", "summary": "Paywall restriction — use the source's permitted download or export."}
+    if any(k in low for k in ("age-restricted", "confirm your age", "age verification required", "age-verification restriction")):
+        return {"category": "age_verification_required", "summary": "Age-verification restriction — use the source's permitted download or export."}
+    if status == 403 or (status is None and re.search(r"\b(?:http(?:/\d(?:\.\d)?)?\s*|status\s*[:=]?\s*)403\b", low)):
+        return {
+            "category": "forbidden",
+            "summary": "Access forbidden (HTTP 403) — blocked by host anti-bot or datacenter IP policy.",
+        }
     if any(
         k in low
         for k in (
@@ -3548,9 +3560,6 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
             "account required",
             "members only",
             "members-only",
-            "paywall",
-            "age-restricted",
-            "confirm your age",
         )
     ):
         return {

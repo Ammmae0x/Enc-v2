@@ -11,12 +11,14 @@ REPORTED_SOURCE_ACCESS_CATEGORIES = frozenset(
 )
 
 LOGIN_ELIGIBLE_CATEGORIES = frozenset(
-    {"cookie_required", "auth_required", "login_required", "paywall", "private_content"}
+    {"cookie_required", "auth_required", "login_required", "private_content"}
 )
 
 NON_LOGIN_BLOCK_CATEGORIES = frozenset(
     {
         "geo_blocked",
+        "paywall",
+        "age_verification_required",
         "js_wall",
         "forbidden",
         "ssrf_blocked",

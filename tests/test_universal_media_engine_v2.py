@@ -140,7 +140,7 @@ def test_host_policies_and_error_classification():
         assert yt.effective_concurrent_fragments(6, url="https://bunkr.cr/a/x") == 3
 
     assert mr.classify_media_error("Video not available in your country")["category"] == "geo_blocked"
-    assert mr.classify_media_error("Sign in to confirm your age")["category"] == "cookie_required"
+    assert mr.classify_media_error("Sign in to confirm your age")["category"] == "age_verification_required"
     assert mr.classify_media_error("HTTP Error 404: Not Found")["category"] == "expired_or_404"
     assert mr.classify_media_error("HTTP Error 429: Too Many Requests")["category"] == "rate_limited"
     assert mr.classify_media_error("Insufficient disk headroom")["category"] == "disk_space"

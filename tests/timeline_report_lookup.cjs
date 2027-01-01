@@ -19,6 +19,7 @@ const env = vm.createContext({
  reqSnapshot: (url, signal) => new Promise((resolve,reject)=>requested.push({url,signal,resolve,reject})),
  AbortController, encodeURIComponent, fmtTime:(value,seconds)=>"time:"+value+(seconds?" (seconds)":""),
 });
+vm.runInContext(source.slice(source.indexOf("const HISTORY_AUTOSUB_TAGS"), source.indexOf("function renderHistory(")), env);
 vm.runInContext(source.slice(source.indexOf("async function openTimelineModal("), source.indexOf("async function openWrappedModal(")), env);
 const data={enabled:true, items:[{job_id:"job", meta:{history_id:"later", history_ids:["first/id", "later"],preset:"preset-b",crf:27}, events:[
  {stage:"encoded",duration_ms:111}, {stage:"delivered",history_id:"first/id",duration_ms:10},
@@ -27,7 +28,18 @@ const data={enabled:true, items:[{job_id:"job", meta:{history_id:"later", histor
 const descendants = node => [node, ...node.children.flatMap(descendants)];
 const texts = node => descendants(node).map(n=>n.text).join("\n");
 (async () => {
- const opening=env.openTimelineModal("first/id", {history_id:"first/id",preset:"preset-a",crf:23});
+ assert.equal(env.historyAutosubBadge(null), null);
+ assert.equal(env.historyAutosubBadge({mode:"off",status:"off",origin:"global"})[1], "Auto-Sub off (global)");
+ assert.equal(env.historyAutosubBadge({mode:"soft",status:"planned",output_tag_status:"matching_track_present"})[1],
+              "SoftSub: EN subtitle tag present");
+ assert.equal(env.historyAutosubBadge({mode:"soft",status:"planned",output_tag_status:"tag_absent"})[1],
+              "SoftSub: expected EN tag absent");
+ assert.equal(env.historyAutosubBadge({mode:"soft",status:"not_generated",output_tag_status:"matching_track_present"})[1],
+              "SoftSub: no generated SRT");
+ assert.equal(env.historyAutosubBadge({mode:"hard",status:"planned"})[1], "HardSub planned (output unverified)");
+ assert.ok(!env.historyAutosubBadge({mode:"soft",status:"<script>secret</script>"})[1].includes("secret"));
+ const opening=env.openTimelineModal("first/id", {history_id:"first/id",preset:"preset-a",crf:23,
+  auto_sub:{mode:"soft",status:"planned",output_tag_status:"matching_track_present"}});
  assert.equal(requested[0]?.url,"/api/timelines?job_id=first%2Fid");
  assert.match(dialogs[0].children[0].children[0].text,/Loading timeline/);
  requested[0].resolve(data);
@@ -35,12 +47,14 @@ const texts = node => descendants(node).map(n=>n.text).join("\n");
  assert.match(texts(dialog), /Selected History result/);
  assert.match(texts(dialog), /preset-a/);
  assert.match(texts(dialog), /CRF 23/);
+ assert.match(texts(dialog), /SoftSub: EN subtitle tag present/);
  assert.match(texts(dialog), /delivered · 10ms/);
  assert.doesNotMatch(texts(dialog), /999ms|delivered · 20ms|preset-b|CRF 27|Replay with/);
  const whole=descendants(dialog).find(n=>n.text==="Show whole job");
  assert.ok(whole);
  whole.click();
  assert.match(texts(dialog), /Whole job/);
+ assert.doesNotMatch(texts(dialog), /EN subtitle tag present/);
  assert.match(texts(dialog), /999ms/);
  assert.ok(descendants(dialog).some(n=>n.text==="Replay with Preset/CRF"));
  descendants(dialog).find(n=>n.text==="Show selected result").click();

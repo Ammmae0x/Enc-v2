@@ -46,6 +46,24 @@ def resolve_effective_auto_sub_mode(
     return "off"
 
 
+def describe_auto_sub_effective(
+    policies: dict[str, Any] | None = None,
+    job_meta: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """Small, sanitized policy evidence even when no STT work is requested."""
+    mode = resolve_effective_auto_sub_mode(policies, job_meta)
+    if isinstance(job_meta, dict) and job_meta.get("auto_sub_mode") is not None:
+        origin = "job"
+    elif isinstance(policies, dict) and "studio_auto_sub_mode" in policies:
+        origin = "global"
+    else:
+        origin = "default"
+    effective = {"mode": mode, "origin": origin}
+    if mode != "off":
+        effective["profile"] = resolve_auto_sub_profile(job_meta)
+    return effective
+
+
 def has_audio_stream(profile: dict[str, Any] | None) -> bool:
     """Return True if the probed media profile contains at least one audio stream."""
     if not isinstance(profile, dict):

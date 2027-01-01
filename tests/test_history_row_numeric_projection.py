@@ -82,3 +82,23 @@ def test_legacy_naive_history_dates_project_the_same_instant_as_sort_and_csv(mon
         assert exported[row["name"]] == value
     assert items["pre-epoch"] is None
     assert exported["pre-epoch"] == ""
+
+
+def test_history_projection_exposes_verified_subtitle_metadata_without_private_fields(monkeypatch):
+    rows = [
+        {"name": "legacy"},
+        {"name": "off", "auto_sub_effective": {"mode": "off", "origin": "global"}},
+        {"name": "tag", "auto_sub_effective": {"mode": "soft", "origin": "job", "profile": "low_ram"},
+         "auto_sub_attempt": {"mode": "soft", "profile": "low_ram", "status": "planned",
+                              "output_tag_status": "matching_track_present", "srt_path": "/private/secret.srt"}},
+        {"name": "missing", "auto_sub_attempt": {"mode": "soft", "profile": "standard",
+                                                 "status": "planned", "output_tag_status": "tag_absent"}},
+    ]
+    monkeypatch.setattr(ops.history_utils, "dashboard_history_snapshot", lambda: {"records": rows})
+    items = {r["name"]: r for r in ops.history_snapshot({}, ("name",))["items"]}
+    assert "auto_sub" not in items["legacy"]
+    assert items["off"]["auto_sub"] == {"mode": "off", "origin": "global", "status": "off"}
+    assert items["tag"]["auto_sub"] == {"mode": "soft", "origin": "job", "profile": "low_ram",
+                                       "status": "planned", "output_tag_status": "matching_track_present"}
+    assert items["missing"]["auto_sub"]["output_tag_status"] == "tag_absent"
+    assert "/private/" not in str(items)

@@ -60,7 +60,7 @@ const env = vm.createContext({
 });
 vm.runInContext(app.slice(app.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), app.indexOf(" // HTTP Client")), env);
 vm.runInContext(app.slice(app.indexOf(" const HISTORY_TABLE_SIGNATURES")>=0?app.indexOf(" const HISTORY_TABLE_SIGNATURES"):app.indexOf(" function renderHistory("),app.indexOf(" function renderQuarantine(")),env);
-const media={name:"Synthetic long filename "+"x".repeat(100),history_id:"first",category:"nsfw",preset:"high",codec:"libx265",input_bytes:20,output_bytes:5,saved_pct:75,ssim:.98,encode_seconds:80,timestamp:123};
+const media={name:"Synthetic long filename "+"x".repeat(100),history_id:"first",auto_sub:{mode:"off",origin:"global",status:"off"},category:"nsfw",preset:"high",codec:"libx265",input_bytes:20,output_bytes:5,saved_pct:75,ssim:.98,encode_seconds:80,timestamp:123};
 const legacy={name:"Legacy record",preset:"default"};
 env.renderHistory({page:1,total:51,items:[media,legacy]});
 const host = withClass($("view-root"),"history-table")[0];
@@ -86,6 +86,8 @@ assert.deepEqual(duplicateTiles.map(n=>n.key),["first:0","first:1"]);
 env.renderHistory({page:1,total:51,items:[media,legacy]});
 
 assert.ok(all(first).some(n=>n.text==="🔞 NSFW"));
+assert.ok(all(first).some(n=>n.text==="Auto-Sub off (global)"));
+assert.ok(!all(second).some(n=>String(n.text).includes("Auto-Sub")||String(n.text).includes("SoftSub")));
 assert.ok(all(first).some(n=>n.text==="bytes:20 → bytes:5"));
 const watch = all(first).find(n=>n.text==="Watch"); watch.click(); assert.equal(watched,media);
 withClass(first,"history-thumb-button")[0].click(); assert.equal(watched,media);

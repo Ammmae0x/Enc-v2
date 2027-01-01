@@ -41,7 +41,21 @@ helper could not modify the command (for example, explicit `-sn`);
 `not_generated` means no SRT was returned (not necessarily silence).
 Other statuses distinguish no audio, unverified audio metadata, ineligible
 commands, hard-sub stream-copy, and hook errors. Off mode does not record
-an attempt. Check the actual output subtitle track to confirm a Soft result.
+an attempt or start a model or media probe; it now records a bounded effective
+policy (mode and job/global/default origin). The history and selected-result
+timeline display this policy separately from attempt status and output metadata.
+Historical records lacking evidence remain unlabelled rather than inferred Off.
+Check the actual output subtitle track to confirm a Soft result.
+
+![Auto-Sub policy, attempt, and delivered-tag evidence](assets/autosub-delivery-evidence.svg)
+
+A neutral local mux-only test using the existing SoftSub mapping function and
+FFmpeg 8.1.3 verified an English labelled SubRip track in MKV and mov_text
+track in MP4; extracting the cue reproduced its exact text and 0.5–2 s
+timestamps, and all 72 decoded video-frame hashes matched the original in
+both containers. This isolates mux/metadata behavior from speech recognition:
+it does not verify an STT model's inference, real delivered media, or Railway
+memory headroom. No global, job, or encoder defaults are changed.
 For a planned Soft result, delivery also records `output_tag_status` from the
 already available output profile or exact-identity cached profile, without an
 extra FFprobe. `matching_track_present` confirms the expected English text

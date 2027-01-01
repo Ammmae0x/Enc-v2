@@ -695,5 +695,123 @@
       ],
       "cleanup": true
     }
+  },
+  "grain_probe": {
+    "status": "inconclusive_bounded_timeout",
+    "note": "No quality or size result; each AV1 encode reached the existing 80-second candidate deadline, local paired reference completed. Cleanup verified.",
+    "records": [
+      {
+        "status": "inconclusive",
+        "error": "TimeoutError()",
+        "source_sha256": "f1227cc465bb48ce6ace1c55a1114a5d2a5246da5f1f0c02a8e89e4f57d72b1e",
+        "decoded_framehash_sha256": "1f1c97554f1451f9ee137886e9c53db9e956d13c23d5a16655cb24ef95bfdd5e",
+        "decoded_frames": 360,
+        "trial": "q39-grain4-denoise0",
+        "q": 39,
+        "grain": 4,
+        "grain_denoise": 0,
+        "requests": [
+          {
+            "tool": "ffprobe",
+            "floor_mib_requested": 320,
+            "seconds": 3.965
+          },
+          {
+            "tool": "ffmpeg",
+            "floor_mib_requested": 768,
+            "seconds": 5.638
+          },
+          {
+            "tool": "ffprobe",
+            "floor_mib_requested": 320,
+            "seconds": 8.916
+          },
+          {
+            "tool": "ffmpeg",
+            "floor_mib_requested": 768,
+            "seconds": 3.623
+          },
+          {
+            "tool": "ffmpeg",
+            "floor_mib_requested": 768,
+            "seconds": 5.594
+          },
+          {
+            "tool": "ffmpeg",
+            "floor_mib_requested": 768,
+            "seconds": 10.885
+          },
+          {
+            "tool": "ffprobe",
+            "floor_mib_requested": 320,
+            "seconds": 0.511
+          },
+          {
+            "tool": "ffmpeg",
+            "codec": "libsvtav1",
+            "timeout": 80,
+            "seconds": 80.139,
+            "error": "TimeoutError"
+          }
+        ],
+        "cleanup": true
+      },
+      {
+        "status": "inconclusive",
+        "error": "TimeoutError()",
+        "source_sha256": "f1227cc465bb48ce6ace1c55a1114a5d2a5246da5f1f0c02a8e89e4f57d72b1e",
+        "decoded_framehash_sha256": "1f1c97554f1451f9ee137886e9c53db9e956d13c23d5a16655cb24ef95bfdd5e",
+        "decoded_frames": 360,
+        "trial": "q39-grain8-denoise0",
+        "q": 39,
+        "grain": 8,
+        "grain_denoise": 0,
+        "requests": [
+          {
+            "tool": "ffprobe",
+            "floor_mib_requested": 320,
+            "seconds": 4.185
+          },
+          {
+            "tool": "ffmpeg",
+            "floor_mib_requested": 768,
+            "seconds": 6.963
+          },
+          {
+            "tool": "ffprobe",
+            "floor_mib_requested": 320,
+            "seconds": 9.372
+          },
+          {
+            "tool": "ffmpeg",
+            "floor_mib_requested": 768,
+            "seconds": 4.062
+          },
+          {
+            "tool": "ffmpeg",
+            "floor_mib_requested": 768,
+            "seconds": 7.35
+          },
+          {
+            "tool": "ffmpeg",
+            "floor_mib_requested": 768,
+            "seconds": 10.704
+          },
+          {
+            "tool": "ffprobe",
+            "floor_mib_requested": 320,
+            "seconds": 0.516
+          },
+          {
+            "tool": "ffmpeg",
+            "codec": "libsvtav1",
+            "timeout": 80,
+            "seconds": 80.084,
+            "error": "TimeoutError"
+          }
+        ],
+        "cleanup": true
+      }
+    ]
   }
 }

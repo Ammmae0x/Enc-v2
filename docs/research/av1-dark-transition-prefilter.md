@@ -15,6 +15,10 @@ Mild filter `hqdn3d=0.6:0.6:2:2` saved 9.28% but one newer-model weak frame (81,
 
 Two additional trials requested `-force_key_frames 2.000` at the known scene cut. Neither improved the local-window decision: both retained negative post-cut VMAF windows and positive worst-second full-reference CAMBI deltas despite saving 14.14% and 10.63%. The original output packet keyframe positions were not captured. A separate exact decoded-source Q39 replay now verifies that the request actually inserts a cut keyframe: both packet flags and decoded frame flags show `0.000` and `2.000` seconds, compared with `0.000` only for the no-request control. Both replays contain 120 decoded frames; the forced replay has the same 21,769-byte length as the earlier rejected metric run. This corroborates the Q39 request, but does not prove identical earlier output bytes or the Q38.5 keyframe placement.
 
+## Grain synthesis: bounded feasibility check
+
+Two further Q39 candidates requested `film-grain=4` or `film-grain=8`, both with `film-grain-denoise=0`. On the same exact decoded source, the x265 reference encodes completed in 10.89s and 10.70s respectively; each AV1 candidate reached the existing **80-second** encode deadline (80.139s and 80.084s). Cleanup completed in both trials. Neither produced a quality or size decision. These results are **inconclusive**, not quality failures or production OOM evidence; do not extend the production scout timeout or promote grain synthesis based on them.
+
 ## Measurement boundaries
 
 All four trials shared an exact decoded-frame witness (360 source frames, SHA-256 `1f1c97554f1451f9ee137886e9c53db9e956d13c23d5a16655cb24ef95bfdd5e`), and each used its own independently encoded 25,355-byte x265 reference. The original synthetic gradient generator is documented in the prior study; this run used the same recipe. The source container SHA-256 and all metric results, including bounded-tool timing and cleanup verification, are recorded in [raw JSON](av1-dark-transition-prefilter.json). The shared decoded witness supports the four present trials, not an assumed identical source across prior runs.

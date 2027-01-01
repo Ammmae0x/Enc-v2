@@ -1203,7 +1203,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [legacy_cookie_file, web_login_supported, public_sources_only]
+                required: [legacy_cookie_file, web_login_supported, authorized_mode_enabled, public_sources_only]
                 properties:
                   legacy_cookie_file:
                     type: string
@@ -1211,9 +1211,10 @@ paths:
                   web_login_supported:
                     type: boolean
                     const: false
+                  authorized_mode_enabled:
+                    type: boolean
                   public_sources_only:
                     type: boolean
-                    const: true
         "401":
           description: Authentication required
         "403":
@@ -1222,7 +1223,7 @@ paths:
     get:
       tags: [settings]
       summary: Read ephemeral authorized source session status as the owner
-      description: Returns redacted allowlist status, enum status labels, and eligible blocked jobs from both quarantine and Failed Jobs. Never exposes cookies, tokens, headers, or paths.
+      description: Returns redacted allowlist status, 7-state enum status labels, origin groups, eligibility blockers, active sessions, recent expired/revoked events, and blocked jobs from both quarantine and Failed Jobs. Never exposes cookies, tokens, headers, or paths.
       responses:
         "200":
           description: OK
@@ -1251,6 +1252,58 @@ paths:
           description: Job mismatch
         "429":
           description: Session limit reached
+  /api/settings/source-sessions/test:
+    post:
+      tags: [settings]
+      summary: Probe an authorized sample HTTPS URL on the exact same origin as an active session (owner + CSRF)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session_id, sample_url]
+              properties:
+                session_id:
+                  type: string
+                sample_url:
+                  type: string
+      responses:
+        "200":
+          description: Probe completed with enum status, latency_ms, and updated session summary
+        "400":
+          description: Invalid request
+        "403":
+          description: Forbidden, expired, revoked, or origin mismatch
+        "404":
+          description: Session not found
+  /api/settings/source-sessions/renew:
+    post:
+      tags: [settings]
+      summary: Atomically replace an active ephemeral source session with a freshly validated exact-origin export (owner + CSRF)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session_id, cookie_export]
+              properties:
+                session_id:
+                  type: string
+                cookie_export:
+                  type: string
+                ttl_seconds:
+                  type: integer
+      responses:
+        "200":
+          description: OK
+        "400":
+          description: Invalid profile or request
+        "403":
+          description: Forbidden, expired, revoked, or unauthorized source
+        "404":
+          description: Session not found
   /api/settings/source-sessions/revoke:
     post:
       tags: [settings]

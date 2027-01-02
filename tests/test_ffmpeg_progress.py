@@ -1124,3 +1124,53 @@ def test_final_size_uses_measured_file_not_stale_progress_counter(tmp_path):
     enc._progress_state.total_size = 999
     enc.process = SimpleNamespace(returncode=0)
     assert enc._compute_size_projection(100, is_final=True) == (2000, 2000, -100.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("targets", ["none", "lost_event", "lost_both", "lost_event_kept_log", "event", "log"])
+async def test_milestones_survive_missing_telegram_targets(targets):
+    encoder = Encoder(f"milestone_{targets}", duration=100.0)
+    encoder.process = MagicMock(returncode=None)
+    encoder._progress_interval = 1.0
+    encoder.event = MagicMock() if targets not in ("none", "log") else None
+    encoder.log_msg = MagicMock() if targets in ("lost_both", "lost_event_kept_log", "log") else None
+    ticks = 0
+
+    async def advance(_interval):
+        nonlocal ticks
+        ticks += 1
+        if ticks <= 3:
+            encoder._progress_state.out_time_us = ticks * 25_000_000
+            encoder._progress_state.speed_factor = 1.0
+            encoder._progress_state.speed_str = "1x"
+        else:
+            encoder.process.returncode = 0
+
+    async def edit(*args, **kwargs):
+        if targets in ("lost_event", "lost_both") or (
+            targets == "lost_event_kept_log" and args[0] is encoder.event
+        ):
+            raise RuntimeError("message_not_found")
+        return None
+
+    with patch("asyncio.sleep", side_effect=advance), \
+         patch.object(encoder, "_format_progress_messages", return_value=("event", "log")) as fmt, \
+         patch("bot.workers.encoders.encode._bot.anomaly_alerts_enabled", False, create=True), \
+         patch("bot.workers.encoders.encode.tg_gate.safe_edit_message", side_effect=edit) as send, \
+         patch("bot.workers.encoders.encode.LOGS.info") as info:
+        await encoder._progress_updater()
+
+    milestones = [call.args[0] for call in info.call_args_list if "[Encoder] Milestone" in call.args[0]]
+    assert len(milestones) == 3
+    assert [line.split("Milestone ")[1].split("%")[0] for line in milestones] == ["25", "50", "75"]
+    assert ticks == 4
+    if targets == "none":
+        assert fmt.call_count == send.call_count == 0
+    elif targets in ("lost_event", "lost_both"):
+        assert fmt.call_count == 1
+        assert send.call_count == (2 if targets == "lost_both" else 1)
+    elif targets == "lost_event_kept_log":
+        assert fmt.call_count == 3
+        assert send.call_count == 4
+    else:
+        assert fmt.call_count == send.call_count == 3

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="410" viewBox="0 0 960 410" role="img" aria-labelledby="title desc">
+<title id="title">Direct HTTP parallel ranges must retain Last-Modified</title>
+<desc id="desc">Measured aiohttp local server fixture: initial 8 MiB file and two 4 MiB slices. Before the direct backend accepted a mixed file when selected Last-Modified was omitted, with or without a weak ETag. After it discards the partial and downloads one coherent full response.</desc>
+<rect width="960" height="410" rx="20" fill="#102034"/>
+<g font-family="system-ui,sans-serif" fill="#f5f8fc">
+<text x="30" y="48" font-size="25" font-weight="700">Direct HTTP · reject missing selected Last-Modified</text>
+<text x="30" y="78" font-size="16" fill="#b2c4da">Real local aiohttp transfer · two 4 MiB slices · 8 MiB output</text>
+<text x="30" y="132" font-size="16">Expected A</text>
+<rect x="200" y="110" width="362" height="32" rx="6" fill="#276e9a"/><rect x="562" y="110" width="362" height="32" rx="6" fill="#276e9a"/>
+<text x="381" y="132" font-size="15" text-anchor="middle">4 MiB A</text><text x="743" y="132" font-size="15" text-anchor="middle">4 MiB A</text>
+<text x="30" y="193" font-size="16">Old result</text>
+<rect x="200" y="171" width="362" height="32" rx="6" fill="#276e9a"/><rect x="562" y="171" width="362" height="32" rx="6" fill="#b75448"/>
+<text x="381" y="193" font-size="15" text-anchor="middle">4 MiB A</text><text x="743" y="193" font-size="15" text-anchor="middle">4 MiB B</text>
+<text x="200" y="233" font-size="15" fill="#ffb8ae">2/2 unsafe cases reported success with different bytes from offset 4 MiB.</text>
+<text x="30" y="285" font-size="16">Fixed result</text>
+<rect x="200" y="263" width="724" height="32" rx="6" fill="#218963"/>
+<text x="562" y="285" font-size="16" text-anchor="middle">Discard incomplete assembly → plain full GET → exact 8 MiB A</text>
+<line x1="30" y1="336" x2="924" y2="336" stroke="#3d5873"/>
+<text x="30" y="366" font-size="15" fill="#b2c4da">2 failures + 3 controls before · all 5 pass after. No live source assertion or new dependency.</text>
+</g></svg>

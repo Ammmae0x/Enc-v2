@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430" role="img" aria-labelledby="title desc">
+  <title id="title">Verified elapsed duration shared by metadata consumers</title>
+  <desc id="desc">Real synthetic MKV with 36 frames at 12 fps. Absolute origin 5 seconds, endpoint 8 seconds, elapsed length 3 seconds. Before the fix upload and stream metadata returned 8 seconds; after the fix both report 3 seconds, matching the established encoding duration. Mixed or unverified timing is unchanged.</desc>
+  <rect width="960" height="430" rx="16" fill="#101827"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="36" y="47" fill="#f1f5f9" font-size="25" font-weight="700">An endpoint is not a duration</text>
+    <text x="36" y="76" fill="#a6b4c8" font-size="15">Measured fixture · H.264 / Matroska · 128 × 96 · 36 frames / 12 fps</text>
+    <rect x="36" y="100" width="888" height="119" rx="10" fill="#1c293c"/>
+    <line x1="86" y1="168" x2="870" y2="168" stroke="#52627a" stroke-width="3"/>
+    <line x1="576" y1="168" x2="870" y2="168" stroke="#38bdf8" stroke-width="10" stroke-linecap="round"/>
+    <g stroke="#e2e8f0" stroke-width="2"><path d="M86 159v18 M576 154v28 M870 154v28"/></g>
+    <g font-size="14" fill="#e2e8f0"><text x="86" y="196" text-anchor="middle">0 s</text><text x="576" y="196" text-anchor="middle">First PTS: 5 s</text><text x="870" y="196" text-anchor="middle">End: 8 s</text></g>
+    <text x="723" y="143" fill="#7dd3fc" font-size="19" font-weight="600" text-anchor="middle">3 seconds of pictures</text>
+    <rect x="36" y="238" width="432" height="118" rx="10" fill="#332535"/>
+    <rect x="492" y="238" width="432" height="118" rx="10" fill="#17343b"/>
+    <g font-size="15" font-weight="700"><text x="56" y="266" fill="#fda4af">BEFORE · inconsistent</text><text x="512" y="266" fill="#86efac">AFTER · shared verified helper</text></g>
+    <g fill="#f1f5f9" font-size="16"><text x="56" y="299">Encode validation: 3 s</text><text x="56" y="330">Stream / upload metadata: 8 s</text><text x="512" y="299">Encode validation: 3 s</text><text x="512" y="330">Stream / upload metadata: 3 s</text></g>
+    <text x="36" y="391" fill="#a6b4c8" font-size="14">Only the proven single-picture Matroska case is corrected. Mixed streams and missing witnesses retain existing behavior.</text>
+  </g>
+</svg>

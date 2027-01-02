@@ -209,6 +209,32 @@ async def test_turbo_file_closed_on_timeout(start_server, temp_sample_file):
 async def test_turbo_fresh_file_handle_per_retry(start_server, temp_sample_file):
     app = web.Application()
     attempts = 0
+    early_500_sent = asyncio.Event()
+    opened_handles = []
+    tracking_open = _make_tracking_aiofiles_open(opened_handles)
+
+    def _gated_tracking_open(*args, **kwargs):
+        ctx = tracking_open(*args, **kwargs)
+        reads = 0
+
+        class _Gate:
+            async def __aenter__(self):
+                fh = await ctx.__aenter__()
+
+                class _FH:
+                    async def read(self, n=-1):
+                        nonlocal reads
+                        reads += 1
+                        if attempts == 1 and reads == 2:
+                            await asyncio.wait_for(early_500_sent.wait(), timeout=5.0)
+                        return await fh.read(n)
+
+                return _FH()
+
+            async def __aexit__(self, *a):
+                return await ctx.__aexit__(*a)
+
+        return _Gate()
 
     async def handle_server(request):
         return web.json_response({
@@ -219,7 +245,9 @@ async def test_turbo_fresh_file_handle_per_retry(start_server, temp_sample_file)
         nonlocal attempts
         attempts += 1
         if attempts < 2:
+            early_500_sent.set()
             return web.Response(text="Server Error", status=500)
+        await request.read()
         return web.json_response({
             "videoID": "turbo_retry_code",
             "title": "video.mp4",
@@ -229,10 +257,9 @@ async def test_turbo_fresh_file_handle_per_retry(start_server, temp_sample_file)
     app.router.add_post("/upload_receiver", handle_upload)
     base_url = await start_server(app)
 
-    opened_handles = []
-
     with patch.object(conf, "TURBO_API_KEY", "key"), \
-         patch("bot.workers.uploaders.turbo.aiofiles.open", side_effect=_make_tracking_aiofiles_open(opened_handles)), \
+         patch("bot.workers.uploaders.turbo._CHUNK_SIZE", 512), \
+         patch("bot.workers.uploaders.turbo.aiofiles.open", side_effect=_gated_tracking_open), \
          patch("asyncio.sleep", new_callable=AsyncMock):
 
         res = await upload_to_turbo_direct(

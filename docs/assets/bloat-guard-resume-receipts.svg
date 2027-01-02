@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="480" viewBox="0 0 1000 480" role="img" aria-labelledby="title desc">
+  <title id="title">Size guard: consistent recovery without destroying delivery receipts</title>
+  <desc id="desc">Controlled retry fixtures with original size 768 bytes, bloated output 1600 bytes, small output 320 bytes. Five of eight tests failed before the fix, all eight pass after it. A validated checkpoint supplies original size when the source is missing or replaced. Receipt-bearing artifacts proceed to existing settlement, and pending receipts remain parked.</desc>
+  <rect width="1000" height="480" rx="18" fill="#0f172a"/>
+  <g font-family="system-ui,sans-serif" fill="#f8fafc">
+    <text x="42" y="48" font-size="26" font-weight="700">Bloat Guard: consistent recovery decisions</text>
+    <text x="42" y="78" font-size="14" fill="#94a3b8">Deterministic pipeline retry • old source 768 B • oversized artifact 1,600 B (2.08×) • 0.98× limit</text>
+    <rect x="42" y="103" width="916" height="306" rx="13" fill="#1e293b"/>
+    <text x="62" y="136" font-size="14" font-weight="600" fill="#cbd5e1">Scenario (after guard is enabled)</text>
+    <text x="488" y="136" font-size="14" font-weight="600" fill="#cbd5e1">BEFORE</text>
+    <text x="724" y="136" font-size="14" font-weight="600" fill="#cbd5e1">AFTER</text>
+    <g font-size="15">
+      <path d="M62 151H939 M62 184H939 M62 217H939 M62 250H939 M62 283H939 M62 316H939 M62 349H939 M62 382H939" stroke="#334155"/>
+      <text x="62" y="174">Source missing, large output</text><text x="488" y="174" fill="#fca5a5">Uploads (wrong)</text><text x="724" y="174" fill="#5eead4">Rejects size</text>
+      <text x="62" y="207">Source replaced 4,096 B, large output</text><text x="488" y="207" fill="#fca5a5">Uploads (wrong)</text><text x="724" y="207" fill="#5eead4">Rejects size</text>
+      <text x="62" y="240">Source replaced 128 B, 320 B output</text><text x="488" y="240" fill="#fca5a5">Rejects (wrong)</text><text x="724" y="240" fill="#5eead4">Allows valid size</text>
+      <text x="62" y="273">Confirmed receipt; same artifact</text><text x="488" y="273" fill="#fca5a5">Rejects, retires row</text><text x="724" y="273" fill="#5eead4">Settlement</text>
+      <text x="62" y="306">Journal records delivered target</text><text x="488" y="306" fill="#fca5a5">Rejects, retires row</text><text x="724" y="306" fill="#5eead4">Settles, skips target</text>
+      <text x="62" y="339">Pending receipt</text><text x="488" y="339" fill="#cbd5e1">Parked</text><text x="724" y="339" fill="#5eead4">Parked</text>
+      <text x="62" y="372">Original present, oversized</text><text x="488" y="372" fill="#cbd5e1">Rejects size</text><text x="724" y="372" fill="#5eead4">Rejects size</text>
+      <text x="62" y="396" font-size="12" fill="#94a3b8">Normal retry control also passes in both revisions. Upload boundary mocked; no live Telegram send.</text>
+    </g>
+    <rect x="42" y="425" width="916" height="39" rx="10" fill="#153a38"/>
+    <text x="62" y="451" font-size="16" font-weight="650" fill="#99f6e4">3 / 8 → 8 / 8 scenarios pass • no change to fresh-output size threshold</text>
+  </g>
+</svg>

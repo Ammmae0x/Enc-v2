@@ -247,11 +247,11 @@ def test_f3_disambiguate_protected_out_path_avoids_other_job_ckpt_and_active_pip
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["normal", "missing_source_bloat", "present_source_bloat", "receipt_bound_bloat", "pending_receipt", "journal_delivered", "replaced_source_bloat", "replaced_source_small"])
 async def test_f8_single_pass_pipeline_overlap_false_retry_preserves_ckpt_and_resumes_without_dl(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, scenario
 ):
-    """F8: Single-pass PIPELINE_OVERLAP=False retryable upload failure preserves dl + ENCODED checkpoint;
-    when dl is later absent on resume, Stage 2 skips validate_input_file/get_file_duration and succeeds."""
+    """An upload retry reuses the artifact without bypassing or reapplying the size guard incorrectly."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "downloads").mkdir()
     (tmp_path / "encode").mkdir()
@@ -259,6 +259,8 @@ async def test_f8_single_pass_pipeline_overlap_false_retry_preserves_ckpt_and_re
 
     conf.PIPELINE_OVERLAP = False
     _bot.quiet_mode = False
+    monkeypatch.setattr(_bot, "bloat_guard", False)
+    monkeypatch.setattr(_bot, "max_output_ratio", 0.98)
     q1 = (-1001, 701)
     _bot.queue.clear()
     _bot.queue[q1] = _make_queue_entry("retry_ep.mkv", 701)
@@ -294,7 +296,7 @@ async def test_f8_single_pass_pipeline_overlap_false_retry_preserves_ckpt_and_re
         async def start(self, _cmd):
             nonlocal encode_calls
             encode_calls += 1
-            out_file.write_bytes(b"ENCODED_OK" * 32)
+            out_file.write_bytes(b"ENCODED_OK" * (32 if scenario in {"normal", "replaced_source_small"} else 160))
 
         async def await_completion(self):
             return b"", b""
@@ -317,6 +319,7 @@ async def test_f8_single_pass_pipeline_overlap_false_retry_preserves_ckpt_and_re
             retryable=True,
         )
     )
+    first_upload = AsyncMock(return_value=retryable_fail)
     with ExitStack() as stack:
         for p in (
             patch.object(transcode, "get_disk_guard_status", return_value={"ok": True, "free_gb": 50.0}),
@@ -339,7 +342,7 @@ async def test_f8_single_pass_pipeline_overlap_false_retry_preserves_ckpt_and_re
             patch.object(transcode, "probe_media_profile", AsyncMock(return_value=None), create=True),
             patch.object(transcode, "encoder", _MockEncoder),
             patch.object(transcode, "file_exists", side_effect=lambda p: bool(p) and p != transcode.mux_file and os.path.exists(p)),
-            patch.object(transcode, "upload_to_all", AsyncMock(return_value=retryable_fail)),
+            patch.object(transcode, "upload_to_all", first_upload),
             patch.object(transcode, "save2db", m_save2db),
             patch.object(transcode, "save2db_queue_and_batches", m_save2db),
             patch.object(transcode.asyncio, "sleep", AsyncMock()),
@@ -362,11 +365,30 @@ async def test_f8_single_pass_pipeline_overlap_false_retry_preserves_ckpt_and_re
     monkeypatch.setattr(transcode.time, "time", lambda: retry["eligible_at"] + 1)
 
     # Now delete dl on disk before resume to verify F8 no-dl resume skips validate_input_file/get_file_duration
-    dl_file.unlink()
+    source_missing = scenario in {"normal", "missing_source_bloat"}
+    if source_missing:
+        dl_file.unlink()
+    elif scenario == "replaced_source_bloat":
+        dl_file.write_bytes(b"X" * 4096)
+    elif scenario == "replaced_source_small":
+        dl_file.write_bytes(b"X" * 128)
+    if scenario != "normal":
+        monkeypatch.setattr(_bot, "bloat_guard", True)
+    if scenario in {"receipt_bound_bloat", "pending_receipt"}:
+        first_args = first_upload.await_args.kwargs
+        receipt = first_args["delivery_receipts"]
+        key = receipt._key("telegram", first_args["chat_id"])
+        _bot.queue_meta[q1]["delivery_receipts_v1"] = {
+            key: {"pending": scenario == "pending_receipt", "selection": receipt.selection,
+                  "destination": "telegram", "message_ids": [9900]}
+        }
+    if scenario == "journal_delivered":
+        journal_utils.record_checkpoint(q1, "UPLOADED_TG", pass_index=0, uploaded_target="telegram")
     ckpt_no_dl = journal_utils.load_valid_checkpoint(q1, pass_index=0)
     assert ckpt_no_dl is not None
-    assert ckpt_no_dl["stage"] == "ENCODED"
-    assert ckpt_no_dl.get("dl_missing") is True
+    assert ckpt_no_dl["stage"] == ("UPLOADED_TG" if scenario == "journal_delivered" else "ENCODED")
+    assert bool(ckpt_no_dl.get("dl_missing")) is (source_missing or scenario.startswith("replaced_source"))
+    assert ckpt_no_dl["dl_size"] == len(b"SOURCE_INPUT" * 64)
 
     m_validate.reset_mock()
     m_duration.reset_mock()
@@ -374,6 +396,16 @@ async def test_f8_single_pass_pipeline_overlap_false_retry_preserves_ckpt_and_re
     upload_ok = UploadStageResult(
         telegram=UploadResult(destination="telegram", success=True, state="DONE", message=sent_up_msg)
     )
+    async def settle_upload(**kwargs):
+        if scenario == "receipt_bound_bloat":
+            confirmed = kwargs["delivery_receipts"].confirmed("telegram", kwargs["chat_id"])
+            assert confirmed["message_ids"] == [9900]
+            assert out_file.exists()
+        if scenario == "journal_delivered":
+            assert kwargs["skip_targets"] == {"telegram"}
+        return upload_ok
+
+    upload_spy = AsyncMock(side_effect=settle_upload)
     with ExitStack() as stack:
         for p in (
             patch.object(transcode, "get_disk_guard_status", return_value={"ok": True, "free_gb": 50.0}),
@@ -394,7 +426,7 @@ async def test_f8_single_pass_pipeline_overlap_false_retry_preserves_ckpt_and_re
             patch.object(transcode, "probe_media_details", AsyncMock(return_value={"width": 1280, "height": 720})),
             patch.object(transcode, "encoder", side_effect=AssertionError("Should not re-encode ENCODED ckpt")),
             patch.object(transcode, "file_exists", side_effect=lambda p: bool(p) and p != transcode.mux_file and os.path.exists(p)),
-            patch.object(transcode, "upload_to_all", AsyncMock(return_value=upload_ok)),
+            patch.object(transcode, "upload_to_all", upload_spy),
             patch.object(transcode, "forward_", AsyncMock()),
             patch.object(transcode, "info", AsyncMock(return_value=None)),
             patch.object(transcode, "save2db", m_save2db),
@@ -404,8 +436,21 @@ async def test_f8_single_pass_pipeline_overlap_false_retry_preserves_ckpt_and_re
             stack.enter_context(p)
         await transcode.thing()
 
-    m_validate.assert_not_awaited()
-    m_duration.assert_not_awaited()
+    if source_missing:
+        m_validate.assert_not_awaited()
+        m_duration.assert_not_awaited()
+    if scenario == "pending_receipt":
+        upload_spy.assert_not_awaited()
+        assert q1 in _bot.queue and out_file.exists()
+        assert journal_utils.load_valid_checkpoint(q1) is not None
+        assert not _bot.failed_jobs
+        return
+    if scenario in {"missing_source_bloat", "present_source_bloat", "replaced_source_bloat"}:
+        upload_spy.assert_not_awaited()
+        assert _bot.failed_jobs[-1]["err_type"] == "BLOAT_GUARD"
+    else:
+        upload_spy.assert_awaited_once()
+        assert not any(row.get("err_type") == "BLOAT_GUARD" for row in _bot.failed_jobs)
     assert encode_calls == 1
     assert q1 not in _bot.queue
     assert journal_utils.load_valid_checkpoint(q1) is None

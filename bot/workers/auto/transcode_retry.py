@@ -405,6 +405,10 @@ def is_source_access_blocked(record):
 def failure_playbook(record):
     if is_source_access_blocked(record):
         return {"recovery_category": "auth_or_policy", "recovery_action": RECOVERY_ACTIONS["auth_or_policy"]}
+    from bot.utils.download_errors import legacy_unconfirmed_gone
+
+    if legacy_unconfirmed_gone(record):
+        return {"recovery_category": "source_review", "recovery_action": RECOVERY_ACTIONS["source_review"]}
     category = record.get("recovery_category")
     if not isinstance(category, str) or category not in RECOVERY_ACTIONS:
         category = recovery_category(
@@ -530,7 +534,9 @@ def download_retry_scope(
 def _copy_diagnostic_fields(src: dict[str, Any], dst: dict[str, Any]) -> None:
     from bot.utils.download_errors import (
         canonical_diagnostic_code,
-        opaque_origin_id,
+        canonical_origin_from_record,
+        legacy_unconfirmed_gone,
+        safe_origin_id,
         sanitize_elapsed_ms,
         sanitize_retry_decision,
         sanitize_stage,
@@ -538,25 +544,24 @@ def _copy_diagnostic_fields(src: dict[str, Any], dst: dict[str, Any]) -> None:
 
     qmeta = src.get("queue_meta")
     is_auth = isinstance(qmeta, dict) and qmeta.get("source_auth_required") is True
-    err_cat = str(src.get("error_category") or "").strip().lower()
+    legacy_review = legacy_unconfirmed_gone(src)
+    err_cat = "source_review" if legacy_review else str(src.get("error_category") or "").strip().lower()
     if err_cat and "://" not in err_cat and "?" not in err_cat:
         dst["error_category"] = err_cat[:48]
         dst["diagnostic_code"] = canonical_diagnostic_code(err_cat)
     clean_status = _clean_http_status(src.get("http_status"))
     if clean_status is not None:
         dst["http_status"] = clean_status
-    ev_code = str(src.get("evidence_code") or "").strip().lower()
+    ev_code = "legacy_summary_unconfirmed" if legacy_review else str(src.get("evidence_code") or "").strip().lower()
     if ev_code and "://" not in ev_code and "?" not in ev_code:
         dst["evidence_code"] = ev_code[:48]
     if not is_auth:
         ext = str(src.get("extractor") or "").strip().lower()
         if ext and "://" not in ext and "?" not in ext and "/" not in ext:
             dst["extractor"] = ext[:48]
-        origin = str(src.get("canonical_origin") or "").strip().lower()
-        if origin and (origin == "authorized-source" or origin.startswith(("https://", "http://"))):
-            dst["canonical_origin"] = origin[:160]
-    else:
-        dst["canonical_origin"] = "authorized-source"
+    origin = canonical_origin_from_record(src)
+    if origin != "unknown":
+        dst["canonical_origin"] = origin
     ver = str(src.get("ytdlp_version") or "").strip()
     if ver and "://" not in ver and "?" not in ver:
         dst["ytdlp_version"] = ver[:32]
@@ -578,11 +583,8 @@ def _copy_diagnostic_fields(src: dict[str, Any], dst: dict[str, Any]) -> None:
                 clean_t[tk] = tv
         if clean_t:
             dst["stage_timings"] = clean_t
-    raw_oid = str(src.get("origin_id") or "").strip().lower()
-    if raw_oid.startswith("origin:") and len(raw_oid) <= 24 and "://" not in raw_oid:
-        dst["origin_id"] = raw_oid
-    elif dst.get("canonical_origin"):
-        dst["origin_id"] = opaque_origin_id(dst["canonical_origin"])
+    if src.get("origin_id") or dst.get("canonical_origin"):
+        dst["origin_id"] = safe_origin_id(src.get("origin_id"), origin)
 
 
 def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:

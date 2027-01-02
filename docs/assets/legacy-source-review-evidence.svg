@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 356" font-family="system-ui,sans-serif">
+ <rect width="1040" height="356" fill="#f1f5f9"/>
+ <rect width="1040" height="76" fill="#0f172a"/>
+ <text x="28" y="31" font-size="21" font-weight="700" fill="#fff">Repair the historical diagnosis, not the queue</text>
+ <text x="28" y="54" font-size="13" fill="#cbd5e1">Exact obsolete generated “(404/410)” summary · no confirmed HTTP status · deterministic offline fixture</text>
+ <g>
+  <rect x="28" y="100" width="476" height="172" rx="10" fill="white" stroke="#cbd5e1"/>
+  <text x="48" y="127" font-size="16" font-weight="700" fill="#991b1b">BEFORE</text>
+  <rect x="48" y="140" width="436" height="35" rx="5" fill="#fee2e2"/>
+  <text x="62" y="163" font-size="14" font-weight="700" fill="#991b1b">Permanent source gone / Missing 404</text>
+  <text x="48" y="199" font-size="13" fill="#334155">No confirmed HTTP status; classification overstates evidence.</text>
+  <text x="48" y="222" font-size="13" fill="#334155">Imported origin and arbitrary “origin:” label survived export.</text>
+  <text x="48" y="245" font-size="13" fill="#334155">Original job remained failed.</text>
+  <rect x="536" y="100" width="476" height="172" rx="10" fill="white" stroke="#cbd5e1"/>
+  <text x="556" y="127" font-size="16" font-weight="700" fill="#065f46">AFTER</text>
+  <rect x="556" y="140" width="436" height="35" rx="5" fill="#d1fae5"/>
+  <text x="570" y="163" font-size="14" font-weight="700" fill="#065f46">Source Review / UNCLASSIFIED</text>
+  <text x="556" y="199" font-size="13" fill="#334155">Old error text retained; evidence marked unconfirmed.</text>
+  <text x="556" y="222" font-size="13" fill="#334155">Credential/path/query stripped; only generated opaque ID.</text>
+  <text x="556" y="245" font-size="13" fill="#334155">Same queue ID, job entry, metadata; no replay.</text>
+ </g>
+ <rect x="28" y="289" width="984" height="45" rx="7" fill="#e2e8f0"/>
+ <text x="44" y="308" font-size="13" font-weight="700" fill="#1e293b">Controls: verified HTTP 404/410 and NoSuchKey retain permanent-gone classification; authorized jobs remain blocked.</text>
+ <text x="44" y="324" font-size="12" fill="#475569">Fixture only. No production records mutated, deleted, requeued, or uploaded by this change.</text>
+</svg>

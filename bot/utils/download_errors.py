@@ -56,6 +56,40 @@ def clean_http_status(value: Any) -> int | None:
     return value if type(value) is int and 100 <= value <= 599 else None
 
 
+_LEGACY_GONE_SUMMARY = "link expired, deleted, or not found (404/410)."
+_ORIGIN_ID_RE = re.compile(r"origin:(?:[0-9a-f]{12}|unknown)", re.ASCII)
+
+
+def legacy_unconfirmed_gone(record: dict[str, Any]) -> bool:
+    """Identify the exact obsolete generated summary, never a genuine HTTP response.
+
+    These rows remain parked for owner review; no retry, auth grant or queue change.
+    A confirmed HTTP status/evidence or an authorization marker takes precedence.
+    """
+    if str(record.get("err_type") or "").upper() != "DOWNLOAD":
+        return False
+    qmeta = record.get("queue_meta")
+    if isinstance(qmeta, dict) and qmeta.get("source_auth_required") is True:
+        return False
+    if clean_http_status(record.get("http_status")) is not None:
+        return False
+    evidence = str(record.get("evidence_code") or "").strip().lower()
+    if evidence not in ("", "legacy_summary_unconfirmed"):
+        return False
+    category = str(record.get("error_category") or "").strip().lower()
+    if category not in ("", "expired_or_404", "source_review"):
+        return False
+    reason = " ".join(str(record.get("reason") or "").casefold().split())
+    reason = reason.removeprefix("runtimeerror: ").removeprefix("valueerror: ")
+    return reason == _LEGACY_GONE_SUMMARY
+
+
+def safe_origin_id(value: Any, origin: str) -> str:
+    """Accept only the generated identifier shape, not arbitrary backup text."""
+    text = str(value or "").strip()
+    return text if _ORIGIN_ID_RE.fullmatch(text) else opaque_origin_id(origin)
+
+
 def sanitize_stage(value: Any) -> str:
     text = str(value or "").strip().lower()
     return text if text in _ALLOWED_STAGES else ""
@@ -241,21 +275,31 @@ def canonical_origin_from_record(record: dict[str, Any]) -> str:
     raw_origin = str(record.get("canonical_origin") or "").strip().lower()
     if raw_origin == "authorized-source":
         return "authorized-source"
-    if raw_origin.startswith(("https://", "http://")):
-        parsed = urlsplit(raw_origin)
-        host = (parsed.hostname or "").lower().removeprefix("www.")
-        if host:
-            return f"{parsed.scheme.lower()}://{host}"
-    try:
-        variant = record["job_entry"][2]
-        source = variant[4]
-        if isinstance(source, (list, tuple)) and len(source) >= 2 and source[0] is True and isinstance(source[1], str):
-            parsed = urlsplit(source[1].strip())
+
+    def public_origin(value):
+        try:
+            parsed = urlsplit(value)
             scheme = parsed.scheme.lower()
             host = (parsed.hostname or "").lower().removeprefix("www.")
-            if scheme in ("http", "https") and host:
-                return f"{scheme}://{host}"
-    except (KeyError, IndexError, TypeError, ValueError):
+            if scheme not in ("http", "https") or not re.fullmatch(r"[a-z0-9.:-]+", host, re.ASCII):
+                return None
+            if ":" in host:
+                host = f"[{host}]"
+            return f"{scheme}://{host}"
+        except ValueError:
+            return None
+
+    if raw_origin.startswith(("https://", "http://")):
+        origin = public_origin(raw_origin)
+        if origin:
+            return origin
+    try:
+        source = record["job_entry"][2][4]
+        if isinstance(source, (list, tuple)) and len(source) >= 2 and source[0] is True and isinstance(source[1], str):
+            origin = public_origin(source[1].strip())
+            if origin:
+                return origin
+    except (KeyError, IndexError, TypeError):
         pass
     return "unknown"
 
@@ -267,7 +311,11 @@ def group_failure_diagnostics(records: list[dict[str, Any]]) -> list[dict[str, A
         if not isinstance(rec, dict):
             continue
         origin = canonical_origin_from_record(rec)
-        category = str(rec.get("error_category") or rec.get("recovery_category") or rec.get("category") or "unknown").strip().lower()
+        legacy_review = legacy_unconfirmed_gone(rec)
+        category = (
+            "source_review" if legacy_review else
+            (_clean_enum(rec.get("error_category") or rec.get("recovery_category") or rec.get("category")) or "unknown")
+        )
         extractor = "" if origin == "authorized-source" else (_clean_enum(rec.get("extractor"), max_len=64) or "unknown")
         if origin == "authorized-source":
             extractor = "authorized"
@@ -277,7 +325,7 @@ def group_failure_diagnostics(records: list[dict[str, Any]]) -> list[dict[str, A
         if bucket is None:
             bucket = {
                 "canonical_origin": origin,
-                "origin_id": str(rec.get("origin_id") or opaque_origin_id(origin)),
+                "origin_id": safe_origin_id(rec.get("origin_id"), origin),
                 "category": category,
                 "diagnostic_code": canonical_diagnostic_code(category),
                 "extractor": extractor,
@@ -298,7 +346,7 @@ def group_failure_diagnostics(records: list[dict[str, Any]]) -> list[dict[str, A
         bucket["retry_outcomes"][outcome] += 1
         status = clean_http_status(rec.get("http_status"))
         bucket["http_status_counts"][str(status) if status is not None else "none"] += 1
-        ev = _clean_enum(rec.get("evidence_code"))
+        ev = "legacy_summary_unconfirmed" if legacy_review else _clean_enum(rec.get("evidence_code"))
         if ev:
             bucket["evidence_codes"][ev] += 1
         st = sanitize_stage(rec.get("stage"))

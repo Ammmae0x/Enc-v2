@@ -562,8 +562,21 @@ class FailureAnomalyBrake:
             "global_streak": 0,
             "cooldown_s": 0.0,
         }
-        if not norm or norm == "unknown" or cat not in _ANOMALY_SYSTEMIC_CATEGORIES:
-            # Do not let distinct auth/policy/paywall/geo/403 item denials trip this brake.
+        if not norm or norm == "unknown":
+            return action
+        if cat not in _ANOMALY_SYSTEMIC_CATEGORIES:
+            # A known, different public-source outcome is not a systemic hit,
+            # and also breaks a *consecutive* run. Retain enforcement of an
+            # existing host cooldown; do not create a record for this outcome.
+            with self._lock:
+                now = self.clock()
+                self._prune_locked(now)
+                self._global.clear()
+                row = self._hosts.get(norm)
+                if row is not None:
+                    row.category = ""
+                    row.count = 0
+                    row.first_ts = row.last_ts = now
             return action
         with self._lock:
             now = self.clock()
@@ -644,7 +657,14 @@ class FailureAnomalyBrake:
                 self._hosts.clear()
                 self._global.clear()
                 return changed
-            return self._hosts.pop(normalize_host(host), None) is not None
+            norm = normalize_host(host)
+            changed = self._hosts.pop(norm, None) is not None
+            if any(item[1] == norm for item in self._global):
+                # Explicit owner reset invalidates the old consecutive witness,
+                # while leaving every other host's cooldown enforced.
+                self._global.clear()
+                changed = True
+            return changed
 
 
 anomaly_brake = FailureAnomalyBrake()

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="340" viewBox="0 0 980 340">
+ <rect width="980" height="340" fill="#f8fafc"/><text x="28" y="38" font-family="sans-serif" font-size="23" font-weight="700" fill="#172554">Anomaly brake: consecutive failures, not disconnected bursts</text>
+ <text x="28" y="65" font-family="sans-serif" font-size="14" fill="#475569">Replay of actual host and global streak methods, neutral source fixtures</text>
+ <g font-family="sans-serif" font-size="14">
+ <rect x="28" y="91" width="924" height="80" rx="10" fill="#fff1f2" stroke="#fecdd3"/><text x="46" y="116" font-weight="700" fill="#9f1239">Before: unrelated policy outcome ignored without breaking global streak</text>
+ <text x="46" y="144" fill="#334155">4 systemic errors (A/B) → forbidden (C) → 4 systemic errors (A/B)</text><text x="704" y="144" font-weight="700" fill="#9f1239">FALSE GLOBAL PAUSE</text>
+ <rect x="28" y="185" width="924" height="80" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/><text x="46" y="210" font-weight="700" fill="#065f46">After: different outcome closes the preceding consecutive witness</text>
+ <text x="46" y="238" fill="#334155">4 systemic errors (A/B) → forbidden (C) → new streak of 4 (A/B)</text><text x="704" y="238" font-weight="700" fill="#065f46">NO GLOBAL PAUSE</text>
+ <rect x="28" y="279" width="924" height="42" rx="8" fill="#dbeafe"/><text x="46" y="305" font-weight="700" fill="#1e40af">Existing host cooldowns remain; actual consecutive systemic failures still trip the brake. 3/3 regressions fixed.</text>
+ </g>
+</svg>

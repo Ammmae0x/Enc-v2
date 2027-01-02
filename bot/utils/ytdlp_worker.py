@@ -758,6 +758,16 @@ def _make_pooled_response(resp, conn, pool, pool_key, url):
                 with contextlib.suppress(OSError):
                     pooled_conn.close()
 
+        def _is_truncated(self):
+            rem = getattr(self._resp, "length", None)
+            if type(rem) is int and rem > 0:
+                return True
+            if getattr(self._resp, "chunked", False) and not self._eof:
+                cl = getattr(self._resp, "chunk_left", None)
+                if type(cl) is int and cl > 0:
+                    return True
+            return False
+
         def read(self, amt=None):
             if self._closed:
                 return b""
@@ -765,8 +775,9 @@ def _make_pooled_response(resp, conn, pool, pool_key, url):
                 return b""
             data = self._resp.read(amt)
             if not data or self._resp.isclosed():
-                self._eof = True
-                self._release(reuse=True)
+                truncated = self._is_truncated()
+                self._eof = not truncated
+                self._release(reuse=not truncated)
             return data
 
         def readline(self, limit=-1):
@@ -774,8 +785,9 @@ def _make_pooled_response(resp, conn, pool, pool_key, url):
                 return b""
             data = self._resp.readline(limit)
             if not data or self._resp.isclosed():
-                self._eof = True
-                self._release(reuse=True)
+                truncated = self._is_truncated()
+                self._eof = not truncated
+                self._release(reuse=not truncated)
             return data
 
         def readinto(self, b):
@@ -783,14 +795,15 @@ def _make_pooled_response(resp, conn, pool, pool_key, url):
                 return 0
             n = self._resp.readinto(b)
             if not n or self._resp.isclosed():
-                self._eof = True
-                self._release(reuse=True)
+                truncated = self._is_truncated()
+                self._eof = not truncated
+                self._release(reuse=not truncated)
             return n
 
         def close(self):
             if self._returned:
                 return
-            reuse = self._eof or self._resp.isclosed() or self.status in (204, 304)
+            reuse = (self._eof or self.status in (204, 304)) and not self._is_truncated()
             self._release(reuse=reuse)
 
         def __enter__(self):
@@ -1429,7 +1442,10 @@ def _prepare_public_redirect_headers(headers: dict, source_url: str, target_url:
     cleaned = _strip_public_cross_origin_headers(headers)
     referer = next((v for k, v in (headers or {}).items() if str(k).lower() == "referer"), "")
     try:
-        valid_referer = _same_url_origin(source_url, str(referer))
+        ref_str = str(referer)
+        valid_referer = _same_url_origin(source_url, ref_str) or _is_same_site_https_redirect(
+            ref_str, source_url
+        )
     except ValueError:
         valid_referer = False
     if _is_same_site_https_redirect(source_url, target_url) and valid_referer:
@@ -1452,14 +1468,18 @@ def _reject_non_video_content_type(ctype: str) -> None:
 def _reject_non_video_magic_bytes(head: bytes) -> None:
     if not head:
         return
-    if head.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")) or (
+    if head.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM")) or (
         len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP"
     ):
         raise ValueError("Server returned an image or non-video payload instead of a playable video")
-    stripped = head.lstrip()[:256].lower()
-    if stripped.startswith((b"<!doctype html", b"<html", b"<head", b"<body", b"<?xml", b"<error")):
+    stripped = head.lstrip()[:512].lower()
+    if stripped.startswith((b"<!doctype html", b"<html", b"<head", b"<body", b"<script", b"<?xml", b"<error", b"<svg")):
         raise ValueError("Server returned an HTML/challenge page instead of a playable video")
-    if stripped.startswith(b"{") and any(tok in stripped for tok in (b'"error"', b'"message"', b'"status"')):
+    if any(tok in stripped for tok in (b"just a moment", b"attention required")):
+        raise ValueError("Server returned an HTML/challenge page instead of a playable video")
+    if stripped.startswith(b"{") and any(
+        tok in stripped for tok in (b'"error"', b'"message"', b'"status"', b'"detail"')
+    ):
         raise ValueError("Server returned a JSON/text error payload instead of a playable video")
 
 
@@ -1543,8 +1563,12 @@ def _inspect_http_403_evidence(
                 accept_ranges = str(hdrs.get("Accept-Ranges") or hdrs.get("accept-ranges") or "").strip().lower()
             elif hdrs is not None and hasattr(hdrs, "items"):
                 for hk, hv in hdrs.items():
-                    if str(hk).lower() == "cf-mitigated":
+                    hkl = str(hk).lower()
+                    if hkl == "cf-mitigated":
                         cf_mitigated = str(hv or "").strip().lower()
+                    elif hkl == "accept-ranges":
+                        accept_ranges = str(hv or "").strip().lower()
+                    if cf_mitigated and accept_ranges:
                         break
             read_fn = getattr(resp_obj, "read", None)
             if callable(read_fn):
@@ -1650,6 +1674,12 @@ def _download_ranged_http(
         status = getattr(err, "status", None)
         if status in (429, 503):
             ra_parsed = _parse_retry_after_header(getattr(resp, "headers", None) if resp is not None else None)
+            if ra_parsed is not None and ra_parsed > 15.0:
+                if resp is not None:
+                    with contextlib.suppress(OSError, ValueError):
+                        resp.close()
+                reason = "Too Many Requests" if status == 429 else "Service Unavailable"
+                raise DownloadError(f"HTTP Error {status}: {reason}", exc_info=(type(err), err, None)) from err
             ra_s = ra_parsed if ra_parsed is not None else 1.5
             ydl._last_ranged_throttled = True
             time.sleep(min(5.0, max(0.0, ra_s)))
@@ -1772,7 +1802,18 @@ def _download_ranged_http(
                     try:
                         resp = ydl.urlopen(Request(final_url, headers=hdrs))
                         if getattr(resp, "status", None) in (429, 503):
+                            r_status = getattr(resp, "status", None)
                             val = _parse_retry_after_header(getattr(resp, "headers", None))
+                            if val is not None and val > 15.0:
+                                err_obj = YdlHTTPError(resp)
+                                reason = "Too Many Requests" if r_status == 429 else "Service Unavailable"
+                                _record_fatal(
+                                    DownloadError(
+                                        f"HTTP Error {r_status}: {reason}",
+                                        exc_info=(type(err_obj), err_obj, None),
+                                    )
+                                )
+                                return
                             if val is not None:
                                 with state_lock:
                                     retry_after[0] = val if retry_after[0] is None else max(retry_after[0], val)
@@ -1781,6 +1822,7 @@ def _download_ranged_http(
                             abort_event.set()
                             return
                         if getattr(resp, "status", None) != 206:
+                            rejected_event.set()
                             fallback_event.set()
                             abort_event.set()
                             return
@@ -1793,11 +1835,13 @@ def _download_ranged_http(
                             or (probe_etag and slice_etag and slice_etag != probe_etag)
                             or (not probe_etag and probe_lm and slice_lm and slice_lm != probe_lm)
                         ):
+                            rejected_event.set()
                             fallback_event.set()
                             abort_event.set()
                             return
                         cr = _parse_content_range_total(resp.headers.get("Content-Range"))
                         if cr is None or cr[0] != pos or cr[1] < pos or cr[1] > end or cr[2] != total:
+                            rejected_event.set()
                             fallback_event.set()
                             abort_event.set()
                             return
@@ -1883,12 +1927,30 @@ def _download_ranged_http(
                         status = getattr(err, "status", None)
                         if status in (429, 503):
                             val = _parse_retry_after_header(err_hdrs)
+                            if val is not None and val > 15.0:
+                                reason = "Too Many Requests" if status == 429 else "Service Unavailable"
+                                _record_fatal(
+                                    DownloadError(
+                                        f"HTTP Error {status}: {reason}",
+                                        exc_info=(type(err), err, None),
+                                    )
+                                )
+                                return
                             if val is not None:
                                 with state_lock:
                                     retry_after[0] = val if retry_after[0] is None else max(retry_after[0], val)
                             throttled_event.set()
                             fallback_event.set()
                             abort_event.set()
+                            return
+                        if status in (401, 404, 410):
+                            reason = getattr(err, "reason", None) or "Error"
+                            _record_fatal(
+                                DownloadError(
+                                    f"HTTP Error {status}: {reason}",
+                                    exc_info=(type(err), err, None),
+                                )
+                            )
                             return
                         if status in (416, 405, 501):
                             rejected_event.set()

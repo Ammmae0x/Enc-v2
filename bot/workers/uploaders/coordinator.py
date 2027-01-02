@@ -443,7 +443,12 @@ async def upload_to_all(
                 for t in (tg_task, turbo_task):
                     if not t.done():
                         t.cancel()
-                await asyncio.gather(tg_task, turbo_task, return_exceptions=True)
+                completion = asyncio.gather(tg_task, turbo_task, return_exceptions=True)
+                while not completion.done():
+                    try:
+                        await asyncio.shield(completion)
+                    except asyncio.CancelledError:
+                        continue
                 raise
     elif want_tg:
         stage.telegram = await deliver("telegram", _upload_telegram,

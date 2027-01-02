@@ -1345,7 +1345,7 @@ paths:
         "409":
           description: Replay unavailable or revision conflict
         "503":
-          description: Persistence unavailable
+          description: Persistence unavailable; replay_settlement_unconfirmed means the durable restricted queue entry was retained and queue acquisition paused until receipt reconciliation.
   /api/settings/backup:
     get:
       summary: Download a portable configuration snapshot as the owner

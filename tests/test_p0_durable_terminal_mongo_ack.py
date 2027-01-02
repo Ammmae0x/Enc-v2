@@ -1437,3 +1437,157 @@ async def test_quarantine_replay_preserves_source_access_blocked_hold(isolated_d
     assert _bot.quarantine == saved and token in quarantine_utils.held_rows()
     assert not _bot.queue and not _bot.queue_meta
     write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("compensation_ack", [False, True])
+async def test_retry_rollback_keeps_queue_until_failed_store_is_restored(
+    isolated_durability_state, monkeypatch, compensation_ack
+):
+    """A committed delete with lost ack must not erase both durable copies."""
+    from bot import batch_lock, config_lock, queue_lock
+    from bot.utils.queue_utils import QueueSnapshot, RetrySettlementUnconfirmed
+
+    qid = (-100, 880)
+    item = _make_failed_snapshot(qid, "retry.mkv", reason="Download timed out")
+    _bot.failed_jobs[:] = [item]
+    prior = [retry._serialize_failed_job_record(item)]
+    isolated_durability_state.failed_path.write_text(json.dumps(prior) + "\n", encoding="utf8")
+    remote_failed = list(prior)
+    remote_queue = {}
+    writes = []
+
+    monkeypatch.setattr(db_utils, "database", "mongodb://synthetic.local/test")
+
+    async def ambiguous_remove(payload, store):
+        assert store == "failed_jobs"
+        records = json.loads(payload)
+        writes.append(records)
+        if not records:
+            # Mongo applied the delete, but returned no usable acknowledgement.
+            remote_failed.clear()
+            return False
+        if compensation_ack:
+            remote_failed[:] = records
+        return compensation_ack
+
+    monkeypatch.setattr(db_utils, "save2db2", ambiguous_remove)
+    monkeypatch.setattr("bot.workers.handlers.queue.sync_active_queue_uids", Mock())
+
+    async def save_queue():
+        remote_queue.clear()
+        remote_queue.update(_bot.queue)
+        return True
+
+    save = AsyncMock(side_effect=save_queue)
+    async with queue_lock, batch_lock, config_lock:
+        snap = QueueSnapshot()
+        _bot.queue[qid] = item["job_entry"]
+        _bot.queue_meta[qid] = {"file_unique_id": "uid-retry"}
+        if compensation_ack:
+            assert await snap.persist_retry(save, {id(item)}) is False
+        else:
+            with pytest.raises(RetrySettlementUnconfirmed, match="rollback unconfirmed"):
+                await snap.persist_retry(save, {id(item)})
+
+    assert writes == [[], prior]
+    assert _bot.failed_jobs == [item]
+    assert json.loads(isolated_durability_state.failed_path.read_text(encoding="utf8")) == prior
+    if compensation_ack:
+        assert not remote_queue and remote_failed == prior
+        assert not _bot.queue and not tc.entime.ind_pause
+        assert save.await_count == 2
+    else:
+        assert qid in remote_queue and not remote_failed
+        assert qid in _bot.queue and qid in _bot.queue_meta
+        assert tc.entime.ind_pause and save.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_retry_compensation_ack_is_not_a_newer_generation(
+    isolated_durability_state, monkeypatch
+):
+    monkeypatch.setattr(db_utils, "database", "mongodb://synthetic.local/test")
+    monkeypatch.setattr(db_utils, "save2db2", AsyncMock(return_value=True))
+    first = db_utils.schedule_mongo_mirror("[1]", "failed_jobs")
+    assert await db_utils.await_mongo_mirror_ack("failed_jobs", first)
+    assert db_utils.mongo_mirror_generation_is_current_ack("failed_jobs", first)
+    second = db_utils.schedule_mongo_mirror("[]", "failed_jobs")
+    assert await db_utils.await_mongo_mirror_ack("failed_jobs", second)
+    assert not db_utils.mongo_mirror_generation_is_current_ack("failed_jobs", first)
+    assert db_utils.mongo_mirror_generation_is_current_ack("failed_jobs", second)
+
+
+@pytest.mark.asyncio
+async def test_retry_cancellation_during_compensation_keeps_durable_queue(
+    isolated_durability_state, monkeypatch
+):
+    from bot import batch_lock, config_lock, queue_lock
+    from bot.utils.queue_utils import QueueSnapshot
+
+    qid = (-100, 881)
+    item = _make_failed_snapshot(qid, "cancel.mkv", reason="Download timed out")
+    _bot.failed_jobs[:] = [item]
+    prior = [retry._serialize_failed_job_record(item)]
+    isolated_durability_state.failed_path.write_text(json.dumps(prior), encoding="utf8")
+    monkeypatch.setattr(db_utils, "database", "mongodb://synthetic.local/test")
+    compensation_started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_write(payload, _store):
+        if not json.loads(payload):
+            return False
+        compensation_started.set()
+        await release.wait()
+        return True
+
+    monkeypatch.setattr(db_utils, "save2db2", fake_write)
+    monkeypatch.setattr("bot.workers.handlers.queue.sync_active_queue_uids", Mock())
+    save = AsyncMock(return_value=True)
+
+    async def requeue():
+        async with queue_lock, batch_lock, config_lock:
+            snap = QueueSnapshot()
+            _bot.queue[qid] = item["job_entry"]
+            return await snap.persist_retry(save, {id(item)})
+
+    task = asyncio.create_task(requeue())
+    try:
+        await asyncio.wait_for(compensation_started.wait(), timeout=2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert qid in _bot.queue
+        assert _bot.failed_jobs == [item]
+        assert tc.entime.ind_pause and save.await_count == 1
+    finally:
+        release.set()
+        assert await db_utils.await_mongo_mirror_ack("failed_jobs", 2)
+
+
+@pytest.mark.asyncio
+async def test_quarantine_replay_retains_queue_on_unconfirmed_rollback(
+    isolated_durability_state, monkeypatch
+):
+    qid = (-100, 882)
+    item = _make_failed_snapshot(qid, "quarantine.mkv", reason="Download timed out")
+    token = quarantine_utils.key(qid)
+    row = {"record": retry._serialize_failed_job_record(item), "count": 1, "held": True}
+    _bot.quarantine[token] = row
+    save = AsyncMock(return_value=True)
+    monkeypatch.setattr(db_utils, "save2db", save)
+    monkeypatch.setattr("bot.workers.handlers.queue.sync_active_queue_uids", Mock())
+    monkeypatch.setattr("bot.utils.batch_utils.retry_needs_batch_selection", lambda *_: False)
+    monkeypatch.setattr("bot.utils.web_subs.retry_metadata", lambda m: dict(m or {}))
+
+    async def unconfirmed(*_a, **_kw):
+        error = RuntimeError("MongoDB acknowledgement unconfirmed")
+        error.config_rollback_unconfirmed = True
+        raise error
+
+    monkeypatch.setattr(backup_utils, "change_config_locked", unconfirmed)
+    result = await quarantine_utils.command(["replay", token])
+    assert "rollback unconfirmed" in result
+    assert _bot.quarantine[token] == row
+    assert qid in _bot.queue and tc.entime.ind_pause
+    save.assert_awaited_once()

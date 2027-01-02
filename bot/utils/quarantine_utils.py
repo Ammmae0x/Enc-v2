@@ -320,7 +320,9 @@ async def command(tokens):
 async def _command_locked(tokens):
     from bot.utils.backup_utils import _decode_and_validate_qid, change_config_locked
     from bot.utils.batch_utils import retry_needs_batch_selection
-    from bot.utils.queue_utils import QueueSnapshot
+    from bot.utils.queue_utils import (
+        RETRY_SETTLEMENT_WARNING, QueueSnapshot, preserve_retry_after_unconfirmed_rollback,
+    )
     from bot.utils.db_utils import save2db, save2db_queue_and_batches
     from bot.workers.auto.transcode import _deserialize_failed_job_record
     from bot.workers.auto.transcode_retry import is_source_access_blocked
@@ -455,7 +457,12 @@ async def _command_locked(tokens):
                 updated[token] = dict(selected[token], held=False)
         try:
             await change_config_locked("quarantine", commit, updated)
-        except BaseException:
+        except BaseException as exc:
+            if getattr(exc, "config_rollback_unconfirmed", False):
+                preserve_retry_after_unconfirmed_rollback()
+                if not isinstance(exc, Exception):
+                    raise
+                return RETRY_SETTLEMENT_WARNING
             before.restore()
             if await save2db() is False:
                 raise RuntimeError("Could not persist replay rollback")

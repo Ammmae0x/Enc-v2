@@ -979,7 +979,7 @@ async def retry_job(user, chat, mid, data):
     from bot import batch_lock, config_lock, queue_lock
     from bot.utils.batch_utils import retry_needs_batch_selection
     from bot.utils.db_utils import save2db
-    from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, bump_queue_version, get_protected_qids
+    from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, RetrySettlementUnconfirmed, bump_queue_version, get_protected_qids
     from bot.workers.handlers.queue import (
         _insert_queue_item_with_priority,
         sync_active_queue_uids,
@@ -1025,7 +1025,11 @@ async def retry_job(user, chat, mid, data):
         before = QueueSnapshot()
         _bot.queue_meta[qid] = meta
         _insert_queue_item_with_priority(queue, qid, copy.deepcopy(entry), meta.get("priority", 1), _bot.queue_meta)
-        if not await before.persist_retry(save2db, {id(item)}):
+        try:
+            saved = await before.persist_retry(save2db, {id(item)})
+        except RetrySettlementUnconfirmed as exc:
+            return str(exc)
+        if not saved:
             return QUEUE_SAVE_ERROR
         _retry_tokens.pop(token, None)
         sync_active_queue_uids()

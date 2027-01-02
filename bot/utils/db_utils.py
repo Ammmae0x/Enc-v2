@@ -1177,6 +1177,16 @@ def mongo_mirror_status(db):
     return "pending" if state and state.acknowledged < state.generation else "acknowledged"
 
 
+def mongo_mirror_generation_is_current_ack(db, generation):
+    """Require the exact acknowledged compensation, not a newer payload."""
+    if not database or _has_unhydrated_mongo_keys(db):
+        return False
+    if type(generation) is not int or generation <= 0:
+        return False
+    state = _mirror_states.get(asyncio.get_running_loop(), {}).get(db)
+    return bool(state and state.generation == state.acknowledged == generation)
+
+
 async def await_mongo_mirror_ack(
     db: str,
     generation: int,

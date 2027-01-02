@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 385" width="960" height="385" role="img" aria-labelledby="title desc">
+<title id="title">Zero-length reads must not close a live pooled HTTP response</title>
+<desc id="desc">Actual local HTTP/1.1 regression. Before, readline zero and readinto empty closed the response before reading its 27-byte payload. After, both leave it open; all three zero-length read methods return the entire payload and reuse the connection at true EOF.</desc>
+<rect width="960" height="385" rx="18" fill="#102034"/>
+<g font-family="system-ui,sans-serif" fill="#f5f8fc">
+<text x="32" y="48" font-size="25" font-weight="700">Pooled HTTP: zero-byte request ≠ end of stream</text>
+<text x="32" y="78" font-size="16" fill="#b2c4da">Controlled localhost HTTP/1.1 server · fixed Content-Length · real HTTPResponse</text>
+<text x="32" y="126" font-size="16" fill="#b2c4da">API call</text><text x="366" y="126" font-size="16" fill="#edb094">Before</text><text x="662" y="126" font-size="16" fill="#8de8c2">After</text>
+<g font-size="19"><text x="32" y="170">read(0)</text><text x="32" y="224">readline(0)</text><text x="32" y="278">readinto(empty buffer)</text></g>
+<g fill="#245e4b"><rect x="350" y="145" width="245" height="36" rx="6"/><rect x="646" y="145" width="282" height="36" rx="6"/><rect x="646" y="199" width="282" height="36" rx="6"/><rect x="646" y="253" width="282" height="36" rx="6"/></g>
+<g fill="#783c35"><rect x="350" y="199" width="245" height="36" rx="6"/><rect x="350" y="253" width="245" height="36" rx="6"/></g>
+<g font-size="15" font-weight="600" text-anchor="middle"><text x="473" y="168">Open · full body</text><text x="473" y="222">Closed prematurely</text><text x="473" y="276">Closed prematurely</text><text x="787" y="168">Open · full body · reused</text><text x="787" y="222">Open · full body · reused</text><text x="787" y="276">Open · full body · reused</text></g>
+<line x1="32" y1="320" x2="928" y2="320" stroke="#3f5774"/>
+<text x="32" y="351" font-size="15" fill="#b2c4da">2 failures + 1 control → 3 passing. No relaxation of TLS, SSRF or truncated-response checks.</text>
+</g></svg>

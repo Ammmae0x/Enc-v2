@@ -308,3 +308,44 @@ def test_valid_fragmented_mp4_with_challenge_phrase_in_free_atom_is_accepted(tmp
     ], text=True, timeout=15).strip()
     assert probe == "h264,12"
     ytdlp_worker._reject_non_video_magic_bytes(decorated.read_bytes()[:512])
+
+
+@pytest.mark.parametrize("method", ["read", "readline", "readinto"])
+def test_pooled_zero_length_reads_do_not_discard_real_response(method):
+    import http.client
+
+    payload = b"neutral payload\nsecond line"
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    srv, port, thr = _start_srv(Handler)
+    pool = ytdlp_worker._KeepAlivePool()
+    key = ("http", "127.0.0.1", port)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        conn.request("GET", "/neutral")
+        response = conn.getresponse()
+        wrapped = ytdlp_worker._make_pooled_response(
+            response, conn, pool, key, f"http://127.0.0.1:{port}/neutral",
+        )
+        if method == "readinto":
+            assert wrapped.readinto(bytearray()) == 0
+        else:
+            assert getattr(wrapped, method)(0) == b""
+        assert not wrapped.closed
+        assert wrapped.read() == payload
+        assert pool.take(key) is conn
+    finally:
+        conn.close()
+        pool.close_all()
+        _stop_srv(srv, thr)

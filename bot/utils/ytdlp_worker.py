@@ -781,7 +781,7 @@ def _make_pooled_response(resp, conn, pool, pool_key, url):
             return data
 
         def readline(self, limit=-1):
-            if self._closed:
+            if self._closed or limit == 0:
                 return b""
             data = self._resp.readline(limit)
             if not data or self._resp.isclosed():
@@ -793,6 +793,12 @@ def _make_pooled_response(resp, conn, pool, pool_key, url):
         def readinto(self, b):
             if self._closed:
                 return 0
+            # A zero-byte request is not an EOF observation. In particular,
+            # HTTPResponse.readinto on an empty buffer can close its own
+            # socket file before the wrapper has consumed any payload.
+            with memoryview(b) as view:
+                if view.nbytes == 0 and not view.readonly:
+                    return 0
             n = self._resp.readinto(b)
             if not n or self._resp.isclosed():
                 truncated = self._is_truncated()

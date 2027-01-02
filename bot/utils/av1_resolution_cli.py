@@ -153,8 +153,27 @@ def _retention_gate_summary(report, frames, ref, cand, *, container="mkv"):
         # Positive rounded output cannot contradict an exact non-positive gate.
         if band_ok and value > 0:
             raise ValueError("Mismatched retention banding delta")
+    relative = report.get("relative_banding")
+    if not isinstance(relative, dict):
+        raise ValueError("Incomplete retention relative banding evidence")
+    raw_windows = windows(relative.get("positive_window_indices"))
+    peak_increased = relative.get("peak_increased")
+    if type(peak_increased) is not bool:
+        raise ValueError("Unqualified retention banding peak")
+    relative_ok = raw_windows == 0 and not peak_increased
+    if relative.get("status") != ("passed" if relative_ok else "rejected"):
+        raise ValueError("Mismatched retention relative banding gate")
+    for key in ("mean_delta", "worst_second_delta", "peak_delta"):
+        value = relative.get(key)
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError("Unqualified retention relative banding delta")
+    if (not raw_windows and (relative["mean_delta"] > 0 or relative["worst_second_delta"] > 0)
+            or raw_windows and relative["worst_second_delta"] < 0
+            or (peak_increased and relative["peak_delta"] < 0)
+            or (not peak_increased and relative["peak_delta"] > 0)):
+        raise ValueError("Mismatched retention relative banding delta")
     fidelity_ok = weak0 == weak1 == negative == 0
-    quality_ok = fidelity_ok and band_ok
+    quality_ok = fidelity_ok and band_ok and relative_ok
     size_ok = cand <= ref
     if container == "mp4":
         ref_packets = report.get("reference_packet_bytes")
@@ -183,11 +202,13 @@ def _retention_gate_summary(report, frames, ref, cand, *, container="mkv"):
     reasons.extend(labels[k] for k in metrics if counts[k])
     if not band_ok:
         reasons.append("FR CAMBI")
+    if not relative_ok:
+        reasons.append("CAMBI vs x265")
     if cand > ref:
         reasons.append("file size" if container == "mp4" else "size")
     if container == "mp4" and cand_packets > ref_packets:
         reasons.append("video packet size")
-    return weak0, weak1, negative, band_ok, reasons
+    return weak0, weak1, negative, band_ok, relative_ok, reasons
 
 
 def format_retention_report(report):
@@ -222,7 +243,7 @@ def format_retention_report(report):
     delta = report["mean_delta"]
     if any(type(delta[k]) not in (float, int) or not math.isfinite(delta[k]) for k in ("vmaf", "vmaf_v1")):
         raise ValueError("Invalid retention quality measures")
-    weak0, weak1, negative, band_ok, reasons = _retention_gate_summary(report, 4 * fps, ref, cand, container=container)
+    weak0, weak1, negative, band_ok, relative_ok, reasons = _retention_gate_summary(report, 4 * fps, ref, cand, container=container)
     offset = report["sample_offset"]
     if type(offset) is not int or not 0 <= offset <= 604800:
         raise ValueError("Invalid retention sample offset")
@@ -241,6 +262,7 @@ def format_retention_report(report):
         f"Weak frames (v0/v1): {weak0}/{weak1}",
         f"Negative metric-window cells: {negative}",
         f"Full-reference banding: {'pass' if band_ok else 'reject'}",
+        f"Banding vs x265: {'pass' if relative_ok else 'reject'} · CAMBI peak delta {report['relative_banding']['peak_delta']:+.4f}",
         *([f"Rejected gates: {', '.join(reasons)}"] if reasons else []),
         f"Encode time: {report['reference_encode_seconds']:.2f}s / {report['candidate_encode_seconds']:.2f}s",
         f"<b>{status}</b>",

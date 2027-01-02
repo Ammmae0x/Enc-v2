@@ -202,7 +202,7 @@ def retention_decision(reference_primary, reference_secondary,
         raise ValueError("Unqualified resolution proof bytes")
     a = _merge_models(reference_primary, reference_secondary, candidate=False, fps=fps)
     b = _merge_models(candidate_primary, candidate_secondary, candidate=True, fps=fps)
-    report = full_scout_decision(a, b, fps, banding=True, dual_model=True)
+    report = full_scout_decision(a, b, fps, banding=True, dual_model=True, relative_banding=True)
     report["display_shape"] = list(_DISPLAY)
     report["reference_shape"] = list(_REFERENCE)
     report["candidate_shape"] = list(_CANDIDATE)

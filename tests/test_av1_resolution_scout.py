@@ -273,3 +273,38 @@ def test_mp4_native_24fps_exact_rational_hevc10_proof():
     result = decide(reports(fps=24), kwargs)
     assert result["status"] == result["quality_status"] == "full_sample_passed"
     assert result["container"] == "mp4" and result["packet_size_status"] == "passed"
+
+
+@pytest.mark.parametrize("spike_only", [False, True])
+def test_relative_cambi_catches_regression_hidden_by_full_reference_clamp(spike_only):
+    rows = reports()
+    for row in (rows[0], rows[2]):
+        for i, frame in enumerate(row["frames"]):
+            m = frame["metrics"]
+            key = next(k for k in m if k.startswith("cambi_encbd_"))
+            # Both encodes improve on the original's CAMBI=1.0; FR clamps
+            # each to zero, but the candidate can be worse than x265.
+            m["cambi_source"] = 1.0
+            m["cambi_full_reference"] = 0.0
+            if row is rows[2]:
+                m[key] = .4 if not spike_only or i == 45 else .2
+    result = decide(rows)
+    assert result["five_metric_status"] == "full_sample_passed"
+    assert result["banding"]["status"] == "passed"
+    assert result["relative_banding"]["status"] == "rejected"
+    assert result["relative_banding"]["peak_delta"] == .1
+    assert result["relative_banding"]["peak_increased"] is True
+    assert result["relative_banding"]["positive_window_indices"] == ([] if spike_only else [0, 1, 2, 3])
+    assert result["quality_status"] == result["status"] == "rejected"
+
+
+def test_relative_cambi_exact_tie_passes():
+    rows = reports()
+    for frame in rows[2]["frames"]:
+        m = frame["metrics"]
+        m["cambi_encbd_10_ench_900_encw_1600"] = .3
+        m["cambi_full_reference"] = .2
+    result = decide(rows)
+    assert result["relative_banding"]["status"] == "passed"
+    assert result["relative_banding"]["peak_delta"] == 0
+    assert result["status"] == "full_sample_passed"

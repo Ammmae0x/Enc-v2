@@ -75,6 +75,8 @@ def _report(status="full_sample_passed", profile="q43.75", workers=2, fps=30, re
                 five_metric_status=status, quality_status=status, size_status="passed",
                 banding={"status": "passed", "positive_window_indices": [], "mean_delta": 0.0,
                          "worst_second_delta": 0.0},
+                relative_banding={"status": "passed", "positive_window_indices": [], "mean_delta": 0.0,
+                                  "worst_second_delta": 0.0, "peak_delta": 0.0, "peak_increased": False},
                 reference_encode_seconds=9.17, candidate_encode_seconds=27.48)
 
 
@@ -489,3 +491,29 @@ def test_q385_native25_one_metric_worker_is_explicit_in_report():
     report.update(container="mp4", reference_packet_bytes=450000, candidate_packet_bytes=350000,
                   packet_size_status="passed")
     assert "VMAF workers: 1" in cli.format_retention_report(report)
+
+
+@pytest.mark.parametrize("fault", ["missing", "positive_peak", "positive_window", "wrong_type"])
+def test_formatter_never_hides_relative_banding_regression(fault):
+    r = _report()
+    if fault == "missing":
+        r.pop("relative_banding")
+    elif fault == "positive_peak":
+        r["relative_banding"]["peak_delta"] = .01
+    elif fault == "positive_window":
+        r["relative_banding"]["positive_window_indices"] = [2]
+    else:
+        r["relative_banding"]["peak_increased"] = 1
+    with pytest.raises(ValueError):
+        cli.format_retention_report(r)
+
+
+def test_formatter_explains_relative_banding_peak_rejection():
+    r = _report()
+    r["relative_banding"].update(status="rejected", peak_delta=.98, peak_increased=True)
+    r["status"] = r["quality_status"] = "rejected"
+    text = cli.format_retention_report(r)
+    assert "Full-reference banding: pass" in text
+    assert "Banding vs x265: reject" in text
+    assert "Rejected gates: CAMBI vs x265" in text
+    assert "REJECT:" in text and "PASS:" not in text

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 510" width="1000" height="510">
+<rect width="1000" height="510" rx="22" fill="#101827"/>
+<g font-family="Arial,sans-serif" fill="#ecf4ff">
+<text x="35" y="42" font-size="25" font-weight="bold">AV1 retention · the full-reference CAMBI blind spot</text>
+<text x="35" y="70" font-size="14" fill="#b0bfd7">Synthetic metric fixture, not measured footage. Lower CAMBI = less predicted banding.</text>
+<rect x="35" y="92" width="450" height="325" rx="12" fill="#1b2940"/>
+<text x="55" y="124" font-size="20" font-weight="bold">Raw CAMBI</text>
+<text x="55" y="149" font-size="14" fill="#b0bfd7">Original 1.0; x265 0.3; AV1 0.4</text>
+<line x1="58" y1="327" x2="455" y2="327" stroke="#8f9db5"/>
+<rect x="85" y="174" width="90" height="153" fill="#6482a8" rx="5"/>
+<rect x="210" y="281" width="90" height="46" fill="#39bda5" rx="5"/>
+<rect x="335" y="266" width="90" height="61" fill="#f99282" rx="5"/>
+<g font-size="16" text-anchor="middle"><text x="130" y="165">1.0</text><text x="255" y="270">0.3</text><text x="380" y="255">0.4</text><text x="130" y="351">Original</text><text x="255" y="351">x265</text><text x="380" y="351">AV1</text></g>
+<text x="55" y="386" font-size="16" fill="#f99282">AV1 is +0.1 worse than x265.</text>
+<rect x="515" y="92" width="450" height="325" rx="12" fill="#1b2940"/>
+<text x="535" y="124" font-size="20" font-weight="bold">Full-reference CAMBI</text>
+<text x="535" y="149" font-size="14" fill="#b0bfd7">max(0, encoded CAMBI − original CAMBI)</text>
+<line x1="540" y1="327" x2="940" y2="327" stroke="#8f9db5"/>
+<rect x="610" y="323" width="92" height="4" fill="#39bda5"/>
+<rect x="790" y="323" width="92" height="4" fill="#f99282"/>
+<g text-anchor="middle" font-size="16"><text x="656" y="312">0.0</text><text x="836" y="312">0.0</text><text x="656" y="351">x265</text><text x="836" y="351">AV1</text></g>
+<text x="535" y="386" font-size="16" fill="#ffc77c">FR gate sees a tie: both below source.</text>
+<rect x="35" y="434" width="930" height="52" rx="12" fill="#2b363f"/>
+<text x="55" y="467" font-size="18" font-weight="bold" fill="#8cf1c2">New report-only gate: reject increased raw 1s windows or a higher raw peak.</text>
+</g></svg>

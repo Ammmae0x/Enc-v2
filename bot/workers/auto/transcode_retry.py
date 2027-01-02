@@ -163,6 +163,21 @@ def _clean_http_status(value: Any) -> int | None:
     return value if type(value) is int and 100 <= value <= 599 else None
 
 
+# A fixed resolve-stage observation is not a transient network error. These
+# categories are produced by our classifier, never inferred from arbitrary text.
+_SOURCE_REVIEW_TERMINAL_EVIDENCE = frozenset({
+    "redirect_missing_target", "redirect_same_site_home", "redirect_missing_video_id",
+    "redirect_wrong_video_identity", "redirect_foreign_origin", "redirect_unqualified_target",
+    "redirect_noncanonical_route", "metadata_identity_mismatch", "source_removed_notice",
+    "metadata_missing", "json_layout_changed", "extractor_no_formats",
+})
+
+
+def _explicit_source_review_evidence(evidence_code, http_status=None):
+    return (_clean_http_status(http_status) is None
+            and str(evidence_code or "").strip().lower() in _SOURCE_REVIEW_TERMINAL_EVIDENCE)
+
+
 def recovery_category(
     reason,
     err_type="",
@@ -194,6 +209,17 @@ def recovery_category(
         return "disk_pressure"
 
     if kind in ("", "DOWNLOAD"):
+        # A stale broad/generic retry classification must never override an
+        # actual typed authorization refusal. Specific verified classifications
+        # (session expiry, signed reference expiry, NoSuchKey) remain below.
+        if clean_status in (401, 403) and explicit_cat in (
+            "", "failed", "unclassified", "source_review", "timeout", "upstream_5xx", "rate_limited",
+        ):
+            return "auth_or_policy"
+        if _explicit_source_review_evidence(explicit_ev, clean_status) and explicit_cat in (
+            "", "failed", "unclassified", "source_review", "timeout", "upstream_5xx", "extractor_no_formats",
+        ):
+            return "source_review"
         if explicit_cat == "session_expired":
             return "session_expired"
         if explicit_cat == "signed_url_expired":
@@ -433,7 +459,8 @@ def failure_playbook(record):
             category not in _NON_RETRYABLE_RECOVERY
             and observed in (*_RETRYABLE_DOWNLOAD_RECOVERY, *_REVIEW_RECOVERY)
         ):
-            if observed != "source_review" or category in ("permanent_source_gone", "ffmpeg_stream_compat"):
+            if (observed != "source_review" or category in ("permanent_source_gone", "ffmpeg_stream_compat")
+                    or _explicit_source_review_evidence(record.get("evidence_code"), record.get("http_status"))):
                 category = observed
     return {"recovery_category": category, "recovery_action": RECOVERY_ACTIONS[category]}
 
@@ -503,6 +530,8 @@ def download_retry_scope(
         for prefix in ("runtimeerror: ", "valueerror: "):
             low_reason = low_reason.removeprefix(prefix)
         if explicit_cat in ("signed_url_expired", "extractor_no_formats"):
+            return None
+        if _explicit_source_review_evidence(explicit_ev, http_status):
             return None
         if explicit_ev in ("http_403_signed_url_expired", "http_403_signed_url_expired_text", "signed_url_expired_text", "extractor_no_formats"):
             return None

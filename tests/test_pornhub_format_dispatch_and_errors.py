@@ -163,3 +163,30 @@ def test_pornhub_tv_fallback_clears_platform_cookie_on_exit():
             ie._real_extract(_URL)
         tv_cookies = [c for c in ydl.cookiejar if c.name == "platform" and c.value == "tv"]
     assert tv_cookies == []
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 503])
+def test_first_party_metadata_denial_does_not_try_other_format_endpoints(status):
+    from yt_dlp.networking.exceptions import HTTPError as YdlHTTPError
+    from yt_dlp.utils import ExtractorError
+
+    yt_dlp = pytest.importorskip("yt_dlp")
+    page = _flashvars_page([
+        {"format": "mp4", "videoUrl": f"/video/get_media?s=synthetic_{i}", "quality": "720"}
+        for i in range(3)
+    ])
+    calls = []
+
+    def respond(kind, url, _kwargs):
+        if kind == "webpage":
+            return page, SimpleNamespace(url=url, headers={})
+        calls.append(url)
+        http_err = YdlHTTPError(SimpleNamespace(
+            status=status, reason=f"HTTP {status}", url=url,
+            headers={"Retry-After": "120"}, close=lambda: None,
+        ))
+        raise ExtractorError(f"HTTP Error {status}", cause=http_err, expected=True)
+
+    with pytest.raises(ExtractorError, match=str(status)):
+        _run_ie(yt_dlp, respond)
+    assert len(calls) == 1

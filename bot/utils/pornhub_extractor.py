@@ -1408,11 +1408,17 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
             # or pollute the shared cookiejar with platform=tv after returning.
             cjar = getattr(getattr(self, "_downloader", None), "cookiejar", None)
             prev_platform_cookies = []
+
+            def _platform_cookie_for_site(cookie):
+                domain = (cookie.domain or "").lstrip(".").lower()
+                root = host.lower().removeprefix("www.")
+                return cookie.name == "platform" and (domain == root or domain.endswith("." + root))
+
             if cjar is not None:
                 try:
                     prev_platform_cookies = [
                         c for c in cjar
-                        if c.name == "platform" and (c.domain or "").lstrip(".").lower().endswith(host.lower().removeprefix("www."))
+                        if _platform_cookie_for_site(c)
                     ]
                 except Exception:
                     prev_platform_cookies = []
@@ -1441,7 +1447,7 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                 if cjar is not None:
                     try:
                         for c in list(cjar):
-                            if c.name == "platform" and (c.domain or "").lstrip(".").lower().endswith(host.lower().removeprefix("www.")):
+                            if _platform_cookie_for_site(c):
                                 cjar.clear(domain=c.domain, path=c.path, name=c.name)
                         for old_c in prev_platform_cookies:
                             cjar.set_cookie(old_c)
@@ -1532,7 +1538,6 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                 fmt_entry["ext"] = hint
             formats.append(fmt_entry)
 
-        last_get_media_err: ExtractorError | None = None
         for video_url, height, fmt_hint in video_urls:
             if not upload_date:
                 upload_date = self._search_regex(r"/(\d{6}/\d{2})/", video_url, "upload data", default=None)
@@ -1565,7 +1570,10 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                 except ExtractorError as exc:
                     gm_status = _http_error_status(exc)
                     if gm_status in (401, 403, 429) or (gm_status is not None and 500 <= gm_status <= 599):
-                        last_get_media_err = exc
+                        # These are all requests to the same first-party endpoint.
+                        # Stop on a denial or outage instead of probing alternate
+                        # format parameters after a server-side refusal.
+                        raise
                     continue
                 if isinstance(medias, list):
                     for media in medias:
@@ -1583,8 +1591,6 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
             add_format(video_url, height, fmt_hint)
 
         if not formats:
-            if last_get_media_err is not None:
-                raise last_get_media_err
             _raise_structured_extractor_error(
                 "No playable video formats were found in source metadata",
                 phase="no_formats",

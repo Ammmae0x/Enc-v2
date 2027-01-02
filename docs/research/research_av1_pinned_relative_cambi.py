@@ -39,11 +39,24 @@ def probe(path,cwd):
 def packets(path,cwd):
     text,_=run(['ffprobe','-v','error','-threads','1','-protocol_whitelist','file','-select_streams','V:0','-show_packets','-show_entries','packet=size','-of','json','-i',str(path)],cwd,path.stem+'-packets')
     return parse_mp4_packet_bytes(text,fps=25,file_bytes=path.stat().st_size)
-def clip(name,lavfi,profiles):
+def clip(name,lavfi,profiles,*,input_file=None):
     cwd=W/name;cwd.mkdir(exist_ok=True)
     s=cwd/'source.mp4';stage=cwd/'stage.mp4';ref=cwd/'reference.mp4'
     opts={"fps":25,"source_profile":"h264-8bit","container":"mp4"}
-    run(['ffmpeg','-hide_banner','-v','error','-y','-f','lavfi','-i',lavfi,'-t','4','-vf','scale=1920:1080:flags=lanczos:out_color_matrix=bt709,format=yuv420p,setsar=1,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709','-an','-c:v','libx264','-preset','fast','-crf','12','-threads','2','-color_range','tv','-colorspace','bt709','-color_trc','bt709','-color_primaries','bt709','-video_track_timescale','90000',str(s)],cwd,'source')
+    if input_file is None:
+        run(['ffmpeg','-hide_banner','-v','error','-y','-f','lavfi','-i',lavfi,'-t','4','-vf','scale=1920:1080:flags=lanczos:out_color_matrix=bt709,format=yuv420p,setsar=1,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709','-an','-c:v','libx264','-preset','fast','-crf','12','-threads','2','-color_range','tv','-colorspace','bt709','-color_trc','bt709','-color_primaries','bt709','-video_track_timescale','90000',str(s)],cwd,'source')
+    else:
+        # Only the explicitly supplied local native 1080p25 Y4M is admitted.
+        # The source's license/readme declares BT.709 8-bit 4:2:0. Carry
+        # these declarations through a lossless H.264 wrapper (no resize,
+        # retiming, or denoising), then independently verify every pixel.
+        input_file=Path(input_file).resolve()
+        run(['ffmpeg','-hide_banner','-v','error','-xerror','-n','-protocol_whitelist','file',
+             '-i',str(input_file),'-t','4','-vf','format=yuv420p,setsar=1,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
+             '-an','-c:v','libx264','-preset','fast','-qp','0','-threads','2','-color_range','tv','-colorspace','bt709','-color_trc','bt709','-color_primaries','bt709','-video_track_timescale','90000',str(s)],cwd,'source')
+        for media,label in ((input_file,'raw'),(s,'wrapped')):
+            run(retention_framehash_argv(media,cwd/(label+'.sha'),fps=25),cwd,label+'-hash')
+        verify_retention_stage_hashes((cwd/'raw.sha').read_text(),(cwd/'wrapped.sha').read_text(),fps=25)
     run(retention_stage_argv(s,stage,0,**opts),cwd,'stage')
     for p,t,start in [(s,'source',0),(stage,'stage',None)]:
         run(retention_framehash_argv(p,cwd/(t+'.sha'),start=start,fps=25),cwd,t+'-hash')

@@ -85,3 +85,33 @@ async def test_sample_validation_preserves_positive_ascii_or_integer_counts(monk
     run = AsyncMock(return_value=(0, _json(count=count), ""))
     await validate_av1_probe_output("sample.mkv", run)
     run.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream_duration,format_duration,streams,required,passed", [
+    ("5.000000", "7.000000", 2, False, True),  # video, not longer audio
+    (None, "5.000000", 1, True, True),  # ordinary video-only MKV
+    (None, "1.000000", 1, True, False),  # truncated MKV, decoded frames still present
+    ("1.000000", "5.000000", 2, False, False),  # audio hides short video
+    (None, "1.000000", 2, False, False),  # total duration proves incomplete
+    ("4.850000", "4.850000", 1, True, True),  # bounded mux/frame rounding
+    ("5.500000", "5.500000", 1, True, False),  # oversized interval biases prediction
+    (None, "5.000000", 2, True, False),  # mixed duration does not prove video coverage
+    (None, "5.000000", 2, False, True),  # existing mixed-container witness, no stronger claim
+    ("NaN", "N/A", 1, True, False),
+    (True, "N/A", 1, True, False),
+])
+async def test_sample_duration_guard(monkeypatch, stream_duration, format_duration, streams, required, passed):
+    monkeypatch.setattr(telemetry, "read_container_memory", lambda **_: _memory())
+    payload = {"streams": [{"codec_name": "av1", "nb_read_frames": "30", "duration": stream_duration}],
+               "format": {"duration": format_duration, "nb_streams": streams}}
+    run = AsyncMock(return_value=(0, json.dumps(payload), ""))
+    if passed:
+        await validate_av1_probe_output("sample.mkv", run, expected_duration=5, require_video_duration=required)
+    else:
+        with pytest.raises(RuntimeError, match="AV1 sample.*duration"):
+            await validate_av1_probe_output("sample.mkv", run, expected_duration=5, require_video_duration=required)
+    run.assert_awaited_once()
+    argv, = run.call_args.args
+    assert argv[argv.index("-read_intervals") + 1] == "%+#32"
+    assert argv[argv.index("-show_entries") + 1] == "stream=codec_name,nb_read_frames,duration:format=duration,nb_streams"

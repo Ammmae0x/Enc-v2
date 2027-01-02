@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="425" viewBox="0 0 1000 425" role="img" aria-labelledby="title desc">
+  <title id="title">Real AV1 samples: first-packet witness missed a short interval</title>
+  <desc id="desc">Measured local neutral 320 by 180 at 30 frames per second, FFmpeg 7.1.6 and SVT-AV1 2.3.0. Five-second MKV output 173402 bytes; one-second output 33780 bytes. Both decoded pictures successfully; only the five-second output qualifies for a five-second estimate after validation.</desc>
+  <rect width="1000" height="425" rx="18" fill="#101b2b"/>
+  <g font-family="system-ui,sans-serif" fill="#e6edf8">
+    <text x="40" y="49" font-size="26" font-weight="700">AV1 sample duration: prevent misleading size estimates</text>
+    <text x="40" y="79" font-size="15" fill="#a9b9ce">Measured neutral synthetic clip · 320×180 / 30 fps · FFmpeg 7.1.6 / SVT-AV1 2.3.0 (local)</text>
+    <text x="40" y="132" font-size="16" font-weight="700">Requested interval: 5 s</text>
+    <rect x="250" y="112" width="620" height="31" rx="7" fill="#23334b"/>
+    <text x="883" y="133" font-size="15">5 s</text>
+    <text x="40" y="195" font-size="17" font-weight="700">Complete MKV</text>
+    <rect x="250" y="174" width="620" height="36" rx="7" fill="#45a582"/>
+    <text x="268" y="197" font-size="16" font-weight="700" fill="#071e16">173,402 bytes · 32 decoded pictures in first 32 packets</text>
+    <text x="40" y="255" font-size="17" font-weight="700">Short MKV</text>
+    <rect x="250" y="234" width="124" height="36" rx="7" fill="#ba5766"/>
+    <text x="389" y="257" font-size="15" fill="#ffbcc4">33,780 bytes · 30 decoded pictures · only 1 s</text>
+    <rect x="40" y="299" width="442" height="77" rx="12" fill="#382331" stroke="#a95563"/>
+    <text x="59" y="327" font-size="18" font-weight="700" fill="#ffbcc4">BEFORE</text>
+    <text x="59" y="352" font-size="15">Both accepted; short sample biases projected size.</text>
+    <rect x="500" y="299" width="460" height="77" rx="12" fill="#18372e" stroke="#45a582"/>
+    <text x="519" y="327" font-size="18" font-weight="700" fill="#8ce6c3">AFTER</text>
+    <text x="519" y="352" font-size="15">Complete accepted; short sample rejected before estimate.</text>
+    <text x="40" y="405" font-size="14" fill="#a9b9ce">Same 32-packet decode bound; adds metadata check, not whole-file quality or Railway proof.</text>
+  </g>
+</svg>

@@ -405,7 +405,8 @@ async def _run_probe_slices(
             if "libsvtav1" in argv:
                 from bot.utils.av1_probe_admission import validate_av1_probe_output
 
-                await validate_av1_probe_output(out_p, run_subprocess_exec)
+                await validate_av1_probe_output(out_p, run_subprocess_exec, expected_duration=dur_s,
+                                                require_video_duration=True)
             sample_bytes = await file_io(os.path.getsize, out_p)
             if sample_bytes <= 0:
                 raise RuntimeError(f"CRF probe slice {idx} produced no sample bytes ({tag})")

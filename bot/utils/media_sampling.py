@@ -381,7 +381,7 @@ async def sample(cmd, out, dest, start, length):
 
         bounded, floor = await prepare_av1_optional_probe(["ffmpeg", "-threads:v", "1", *probe_args])
         await run(*bounded[1:], timeout=120, encode_sample=True, av1_probe_floor=floor)
-        await validate_av1_probe_output(dest, run_subprocess_exec)
+        await validate_av1_probe_output(dest, run_subprocess_exec, expected_duration=length)
     else:
         await run(*probe_args, timeout=120, encode_sample=True)
     return (await file_io(os.stat, dest)).st_size * 8 / length

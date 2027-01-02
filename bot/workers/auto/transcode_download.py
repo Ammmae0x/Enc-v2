@@ -721,7 +721,16 @@ async def acquire(ctx: tc.TranscodeJob):
                     dl_meta = getattr(ctx.download, "download_error_meta", None)
                     fail_meta_kw = {}
                     if isinstance(dl_meta, dict):
-                        for key in ("error_category", "evidence_code", "http_status", "extractor", "ytdlp_version"):
+                        for key in (
+                            "error_category",
+                            "evidence_code",
+                            "http_status",
+                            "extractor",
+                            "ytdlp_version",
+                            "stage",
+                            "elapsed_ms",
+                            "stage_timings",
+                        ):
                             val = dl_meta.get(key)
                             if val not in (None, ""):
                                 fail_meta_kw[key] = val
@@ -732,6 +741,13 @@ async def acquire(ctx: tc.TranscodeJob):
                     dc_id = (tc._bot.queue_meta.get(ctx.queue_id) or {}).get("dc_id")
                     source = str(tc.einfo.uri or "")
                     host = normalize_host(source) if source.startswith(("http://", "https://")) else None
+                    rec_cat_now = recovery_category(
+                        reason,
+                        "DOWNLOAD",
+                        error_category=fail_meta_kw.get("error_category"),
+                        http_status=fail_meta_kw.get("http_status"),
+                        evidence_code=fail_meta_kw.get("evidence_code"),
+                    )
                     scope = download_retry_scope(
                         reason,
                         dc_id,
@@ -744,14 +760,8 @@ async def acquire(ctx: tc.TranscodeJob):
                     is_auth_job = bool(
                         _auth_req or getattr(ctx.download, "authorized_source_used", False)
                     )
+                    brake_deferred = False
                     if not cooldown_only and not is_auth_job and host and host != "unknown":
-                        rec_cat_now = recovery_category(
-                            reason,
-                            "DOWNLOAD",
-                            error_category=fail_meta_kw.get("error_category"),
-                            http_status=fail_meta_kw.get("http_status"),
-                            evidence_code=fail_meta_kw.get("evidence_code"),
-                        )
                         brake_cat = str(fail_meta_kw.get("error_category") or rec_cat_now or "failed").strip().lower()
                         confirmed_perm = (
                             rec_cat_now == "permanent_source_gone"
@@ -762,7 +772,8 @@ async def acquire(ctx: tc.TranscodeJob):
                             brake_cat,
                             confirmed_permanent=confirmed_perm,
                         )
-                        if brake_action.get("host_deferred"):
+                        brake_deferred = bool(brake_action.get("host_deferred"))
+                        if brake_deferred:
                             tc.LOGS.warning(
                                 "[anomaly_brake] deferring host=%s category=%s streak=%d cooldown_s=%.0f",
                                 host,
@@ -784,6 +795,21 @@ async def acquire(ctx: tc.TranscodeJob):
                         if await tc.schedule_retry(ctx.queue_id, reason, scope=scope, **retry_kwargs):
                             ctx.keep_job_map = True
                             return
+                    if cooldown_only:
+                        retry_dec = "defer_cooldown"
+                    elif brake_deferred:
+                        retry_dec = "defer_anomaly_brake"
+                    elif rec_cat_now == "permanent_source_gone":
+                        retry_dec = "park_permanent_gone"
+                    elif rec_cat_now == "auth_or_policy":
+                        retry_dec = "park_auth_policy"
+                    elif rec_cat_now == "session_expired":
+                        retry_dec = "park_session_expired"
+                    elif rec_cat_now == "source_review":
+                        retry_dec = "park_source_review"
+                    else:
+                        retry_dec = "park_unretryable"
+                    fail_meta_kw["retry_decision"] = retry_dec
                     await tc.record_failure(
                         ctx.queue_id,
                         ctx.name,

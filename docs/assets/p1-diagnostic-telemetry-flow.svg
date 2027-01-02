@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" width="1120" height="420" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <rect width="1120" height="420" fill="#f8fafc"/>
+  <rect x="0" y="0" width="1120" height="64" fill="#0f172a"/>
+  <text x="32" y="29" fill="#f8fafc" font-size="19" font-weight="700">P1 Structured Download Diagnostics &amp; Privacy Boundary Architecture</text>
+  <text x="32" y="49" fill="#94a3b8" font-size="12">Separates classification from confirmed HTTP evidence · Zero raw secrets, URLs, cookies, headers, or filenames in logs</text>
+
+  <!-- Box 1: Isolated Worker -->
+  <rect x="28" y="96" width="215" height="196" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <rect x="28" y="96" width="215" height="34" rx="10" fill="#1e293b"/>
+  <rect x="28" y="118" width="215" height="12" fill="#1e293b"/>
+  <text x="135" y="118" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">1. Isolated Worker (-I)</text>
+  <text x="42" y="152" fill="#334155" font-size="11">• Walks HTTP-like exc chain</text>
+  <text x="42" y="170" fill="#334155" font-size="11">  (never non-HTTP .code)</text>
+  <text x="42" y="190" fill="#334155" font-size="11">• Preserves short explicit err</text>
+  <text x="42" y="210" fill="#334155" font-size="11">• Scrubs --cookies, Bearer,</text>
+  <text x="42" y="228" fill="#334155" font-size="11">  Cookie, token, sig, userinfo</text>
+  <text x="42" y="248" fill="#0f766e" font-size="11" font-weight="600">• Emits: stage, timings,</text>
+  <text x="42" y="266" fill="#0f766e" font-size="11" font-weight="600">  nullable http_status, ext</text>
+  <text x="42" y="282" fill="#b91c1c" font-size="10.2">Auth mode: code + stage only</text>
+
+  <!-- Arrow 1->2 -->
+  <line x1="243" y1="194" x2="275" y2="194" stroke="#475569" stroke-width="2"/>
+  <polygon points="275,189 285,194 275,199" fill="#475569"/>
+
+  <!-- Box 2: Parent Classifier & Log -->
+  <rect x="285" y="96" width="245" height="196" rx="10" fill="#ffffff" stroke="#0f766e" stroke-width="1.5"/>
+  <rect x="285" y="96" width="245" height="34" rx="10" fill="#0f766e"/>
+  <rect x="285" y="118" width="245" height="12" fill="#0f766e"/>
+  <text x="407" y="118" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">2. Parent Classifier &amp; Log</text>
+  <text x="299" y="152" fill="#334155" font-size="11">• classify_media_error() stdlib</text>
+  <text x="299" y="170" fill="#334155" font-size="11">• Returns: category, summary,</text>
+  <text x="299" y="188" fill="#334155" font-size="11">  evidence_code (never 404/410)</text>
+  <text x="299" y="210" fill="#0f766e" font-size="11" font-weight="600">• Public log: http_status=none|N,</text>
+  <text x="299" y="228" fill="#0f766e" font-size="11" font-weight="600">  evidence, extractor, origin,</text>
+  <text x="299" y="246" fill="#0f766e" font-size="11" font-weight="600">  origin_id, stage, retry, ms</text>
+  <text x="299" y="268" fill="#b91c1c" font-size="10.5" font-weight="600">• Auth log: code + origin_id only</text>
+  <text x="299" y="283" fill="#64748b" font-size="10">  (CSPRNG process-salted SHA-256)</text>
+
+  <!-- Arrow 2->3 -->
+  <line x1="530" y1="194" x2="562" y2="194" stroke="#475569" stroke-width="2"/>
+  <polygon points="562,189 572,194 562,199" fill="#475569"/>
+
+  <!-- Box 3: Retry, Brake & Admission -->
+  <rect x="572" y="96" width="245" height="196" rx="10" fill="#ffffff" stroke="#d97706" stroke-width="1.5"/>
+  <rect x="572" y="96" width="245" height="34" rx="10" fill="#d97706"/>
+  <rect x="572" y="118" width="245" height="12" fill="#d97706"/>
+  <text x="694" y="118" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">3. Retry &amp; Anomaly Brake</text>
+  <text x="586" y="152" fill="#334155" font-size="11">• Structured meta preserved</text>
+  <text x="586" y="170" fill="#334155" font-size="11">  into download_retry_scope()</text>
+  <text x="586" y="188" fill="#334155" font-size="11">  &amp; recovery_category()</text>
+  <text x="586" y="210" fill="#334155" font-size="11">• Ambiguous → source_review</text>
+  <text x="586" y="228" fill="#334155" font-size="11">  (1 job-scoped retry, no poll.)</text>
+  <text x="586" y="248" fill="#334155" font-size="11">• Brake: 4 ambig / 6 conf-404</text>
+  <text x="586" y="266" fill="#334155" font-size="11">  defers host only; 8/≥2 hosts</text>
+  <text x="586" y="282" fill="#334155" font-size="11">  pauses new acquisition safely</text>
+
+  <!-- Arrow 3->4 -->
+  <line x1="817" y1="194" x2="849" y2="194" stroke="#475569" stroke-width="2"/>
+  <polygon points="849,189 859,194 849,199" fill="#475569"/>
+
+  <!-- Box 4: Durable Store & Grouping -->
+  <rect x="859" y="96" width="233" height="196" rx="10" fill="#ffffff" stroke="#1e40af" stroke-width="1.5"/>
+  <rect x="859" y="96" width="233" height="34" rx="10" fill="#1e40af"/>
+  <rect x="859" y="118" width="233" height="12" fill="#1e40af"/>
+  <text x="975" y="118" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">4. Durable Store &amp; /failed</text>
+  <text x="873" y="152" fill="#334155" font-size="11">• queue_lock → batch_lock →</text>
+  <text x="873" y="170" fill="#334155" font-size="11">  config_lock ordering intact</text>
+  <text x="873" y="190" fill="#334155" font-size="11">• Gen-scoped Mongo ACK</text>
+  <text x="873" y="208" fill="#334155" font-size="11">  before queue retirement</text>
+  <text x="873" y="228" fill="#1e40af" font-size="11" font-weight="600">• _copy_diagnostic_fields()</text>
+  <text x="873" y="246" fill="#1e40af" font-size="11" font-weight="600">  roundtrips all P1 fields</text>
+  <text x="873" y="266" fill="#334155" font-size="11">• Capacity 200 refuses eviction</text>
+  <text x="873" y="282" fill="#334155" font-size="11">• Bounded ring (MAX_EVENTS=200)</text>
+
+  <!-- Privacy Footer -->
+  <rect x="28" y="314" width="1064" height="82" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.3"/>
+  <text x="48" y="340" fill="#0f172a" font-size="13" font-weight="700">Security &amp; Privacy Guarantees Verified by Offline Regression Suite</text>
+  <text x="48" y="362" fill="#334155" font-size="11.2">• Never logged/grouped: --cookies, --cookies-from-browser, Authorization/Cookie headers, query tokens/signatures, filenames, or authorized-session hostnames/extractors.</text>
+  <text x="48" y="381" fill="#334155" font-size="11.2">• Strict TLS (TLSv1.2+, CERT_REQUIRED, check_hostname=True), SSRF audit hooks, and fail-closed authorized isolation (no public fallback) remain preserved.</text>
+</svg>

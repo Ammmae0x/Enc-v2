@@ -242,6 +242,18 @@ class YtDlp:
             err_ver = getattr(err, "ytdlp_version", None)
             if isinstance(err_ver, str) and err_ver.strip():
                 meta["ytdlp_version"] = err_ver.strip()[:32]
+            err_stage = getattr(err, "stage", None)
+            if isinstance(err_stage, str) and err_stage.strip():
+                meta["stage"] = err_stage.strip().lower()[:32]
+            err_elapsed = getattr(err, "elapsed_ms", None)
+            if isinstance(err_elapsed, (int, float)) and not isinstance(err_elapsed, bool) and err_elapsed >= 0.0:
+                meta["elapsed_ms"] = round(float(err_elapsed), 1)
+            err_timings = getattr(err, "stage_timings", None)
+            if isinstance(err_timings, dict) and err_timings:
+                meta["stage_timings"] = dict(err_timings)
+            err_retry = getattr(err, "retry_decision", None)
+            if isinstance(err_retry, str) and err_retry.strip():
+                meta["retry_decision"] = err_retry.strip().lower()[:48]
             if meta:
                 self.download_error_meta = meta
             err_text = str(err) or "Download error"

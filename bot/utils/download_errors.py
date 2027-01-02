@@ -3,8 +3,146 @@
 from __future__ import annotations
 
 from collections import Counter
+import hashlib
+import math
+import re
+import secrets
 from typing import Any
 from urllib.parse import urlsplit
+
+_PROCESS_ORIGIN_SALT = secrets.token_bytes(16)
+_SAFE_ENUM_RE = re.compile(r"[^a-z0-9:._-]+")
+_ALLOWED_STAGES = frozenset(
+    {
+        "preflight",
+        "resolve",
+        "download",
+        "merge",
+        "verify",
+        "backoff",
+        "complete",
+        "cooldown_defer",
+    }
+)
+_ALLOWED_RETRY_DECISIONS = frozenset(
+    {
+        "none",
+        "token_retry",
+        "stall_retry",
+        "retry_job",
+        "retry_host",
+        "retry_dc",
+        "defer_cooldown",
+        "defer_anomaly_brake",
+        "park_source_review",
+        "park_permanent_gone",
+        "park_auth_policy",
+        "park_session_expired",
+        "park_unretryable",
+        "terminal_candidate",
+    }
+)
+
+
+def _clean_enum(value: Any, *, max_len: int = 48) -> str:
+    text = str(value or "").strip().lower()
+    if not text or any(tok in text for tok in ("://", "?", "&", "/", "@", "=", ";")):
+        return ""
+    return _SAFE_ENUM_RE.sub("_", text).strip("_")[:max_len]
+
+
+def clean_http_status(value: Any) -> int | None:
+    """Return validated nullable HTTP status (100..599); never guess from error text."""
+    return value if type(value) is int and 100 <= value <= 599 else None
+
+
+def sanitize_stage(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    return text if text in _ALLOWED_STAGES else ""
+
+
+def sanitize_retry_decision(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    return text if text in _ALLOWED_RETRY_DECISIONS else ""
+
+
+def sanitize_elapsed_ms(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    val = float(value)
+    if not math.isfinite(val) or val < 0.0:
+        return None
+    return round(min(86_400_000.0, val), 1)
+
+
+def opaque_origin_id(raw_origin_or_url: str) -> str:
+    """Return a privacy-safe process-salted opaque origin identifier (`origin:<12hex>`)."""
+    text = str(raw_origin_or_url or "").strip().lower()
+    if not text:
+        return "origin:unknown"
+    canonical = text
+    if "://" in text:
+        try:
+            parsed = urlsplit(text)
+            host = (parsed.hostname or "").lower().removeprefix("www.")
+            canonical = f"{parsed.scheme.lower()}://{host}" if host else ""
+        except ValueError:
+            canonical = ""
+    else:
+        canonical = text.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].removeprefix("www.")
+    if not canonical:
+        return "origin:unknown"
+    digest = hashlib.sha256(_PROCESS_ORIGIN_SALT + canonical.encode("utf-8", errors="ignore")).hexdigest()
+    return f"origin:{digest[:12]}"
+
+
+def build_diagnostic_record(
+    *,
+    error_category: str = "failed",
+    evidence_code: str = "",
+    http_status: int | None = None,
+    extractor: str = "",
+    origin: str = "",
+    authorized_mode: bool = False,
+    stage: str = "",
+    retry_decision: str = "none",
+    elapsed_ms: float | None = None,
+    ytdlp_version: str = "",
+) -> dict[str, Any]:
+    """Build bounded diagnostic evidence separating classification from confirmed HTTP evidence."""
+    cat = _clean_enum(error_category) or "failed"
+    ev = _clean_enum(evidence_code) or "unclassified"
+    status = clean_http_status(http_status)
+    out: dict[str, Any] = {
+        "classification": {
+            "error_category": cat,
+            "diagnostic_code": canonical_diagnostic_code(cat),
+        },
+        "evidence": {
+            "http_status": status,
+            "evidence_code": ev,
+            "stage": sanitize_stage(stage),
+            "retry_decision": sanitize_retry_decision(retry_decision) or "none",
+        },
+        "origin_id": opaque_origin_id(origin),
+    }
+    if not authorized_mode:
+        clean_ext = _clean_enum(extractor)
+        if clean_ext:
+            out["evidence"]["extractor"] = clean_ext
+        pub_origin = canonical_origin_from_record({"canonical_origin": origin}) if origin else "unknown"
+        if pub_origin != "unknown":
+            out["canonical_origin"] = pub_origin
+    else:
+        out["canonical_origin"] = "authorized-source"
+    ms = sanitize_elapsed_ms(elapsed_ms)
+    if ms is not None:
+        out["evidence"]["elapsed_ms"] = ms
+    ver = str(ytdlp_version or "").strip()
+    if ver and "://" not in ver and "?" not in ver:
+        out["evidence"]["ytdlp_version"] = ver[:32]
+    return out
+
 
 REPORTED_SOURCE_ACCESS_CATEGORIES = frozenset(
     {"cookie_required", "auth_required", "geo_blocked", "js_wall"}
@@ -93,8 +231,16 @@ class ReportedSourceAccessFailure(RuntimeError):
 
 
 def canonical_origin_from_record(record: dict[str, Any]) -> str:
-    """Extract only scheme://host (never path/query/credentials) for non-secret failure grouping."""
+    """Extract only scheme://host (never path/query/credentials) for non-secret failure grouping.
+
+    Authorized-session records return `"authorized-source"` so protected origins are never exposed.
+    """
+    qmeta = record.get("queue_meta")
+    if isinstance(qmeta, dict) and qmeta.get("source_auth_required") is True:
+        return "authorized-source"
     raw_origin = str(record.get("canonical_origin") or "").strip().lower()
+    if raw_origin == "authorized-source":
+        return "authorized-source"
     if raw_origin.startswith(("https://", "http://")):
         parsed = urlsplit(raw_origin)
         host = (parsed.hostname or "").lower().removeprefix("www.")
@@ -122,13 +268,16 @@ def group_failure_diagnostics(records: list[dict[str, Any]]) -> list[dict[str, A
             continue
         origin = canonical_origin_from_record(rec)
         category = str(rec.get("error_category") or rec.get("recovery_category") or rec.get("category") or "unknown").strip().lower()
-        extractor = str(rec.get("extractor") or "").strip()[:64] or "unknown"
+        extractor = "" if origin == "authorized-source" else (_clean_enum(rec.get("extractor"), max_len=64) or "unknown")
+        if origin == "authorized-source":
+            extractor = "authorized"
         version = str(rec.get("ytdlp_version") or "").strip()[:32] or "unknown"
         key = (origin, category, extractor, version)
         bucket = buckets.get(key)
         if bucket is None:
             bucket = {
                 "canonical_origin": origin,
+                "origin_id": str(rec.get("origin_id") or opaque_origin_id(origin)),
                 "category": category,
                 "diagnostic_code": canonical_diagnostic_code(category),
                 "extractor": extractor,
@@ -136,6 +285,10 @@ def group_failure_diagnostics(records: list[dict[str, Any]]) -> list[dict[str, A
                 "count": 0,
                 "transient_count": 0,
                 "retry_outcomes": Counter(),
+                "http_status_counts": Counter(),
+                "evidence_codes": Counter(),
+                "stages": Counter(),
+                "retry_decisions": Counter(),
             }
             buckets[key] = bucket
         bucket["count"] += 1
@@ -143,12 +296,27 @@ def group_failure_diagnostics(records: list[dict[str, Any]]) -> list[dict[str, A
             bucket["transient_count"] += 1
         outcome = str(rec.get("retry_outcome") or "none").strip().lower()
         bucket["retry_outcomes"][outcome] += 1
+        status = clean_http_status(rec.get("http_status"))
+        bucket["http_status_counts"][str(status) if status is not None else "none"] += 1
+        ev = _clean_enum(rec.get("evidence_code"))
+        if ev:
+            bucket["evidence_codes"][ev] += 1
+        st = sanitize_stage(rec.get("stage"))
+        if st:
+            bucket["stages"][st] += 1
+        rd = sanitize_retry_decision(rec.get("retry_decision"))
+        if rd:
+            bucket["retry_decisions"][rd] += 1
     out = []
     for bucket in sorted(buckets.values(), key=lambda b: (-b["count"], b["canonical_origin"], b["category"])):
         out.append(
             {
                 **bucket,
                 "retry_outcomes": dict(bucket["retry_outcomes"]),
+                "http_status_counts": dict(bucket["http_status_counts"]),
+                "evidence_codes": dict(bucket["evidence_codes"]),
+                "stages": dict(bucket["stages"]),
+                "retry_decisions": dict(bucket["retry_decisions"]),
             }
         )
     return out

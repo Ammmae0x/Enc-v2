@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="360" viewBox="0 0 960 360" role="img" aria-labelledby="title desc">
+  <title id="title">Historical failure timestamps no longer break dashboard reads</title>
+  <desc id="desc">In eleven offline regression cases, two passed before and all eleven passed after. NaN and infinity caused HTTP 400 on Source Access; now all three failure dashboard endpoints return safe timestamps and keep their recoverable rows.</desc>
+  <rect width="960" height="360" rx="16" fill="#101827"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="32" y="42" fill="#f1f5f9" font-size="24" font-weight="700">Failure dashboard read resilience</text>
+    <text x="32" y="70" fill="#a9b9cf" font-size="15">Controlled API tests · legacy timestamp fixtures · no production data</text>
+    <rect x="32" y="92" width="434" height="222" rx="12" fill="#202b3c"/>
+    <rect x="494" y="92" width="434" height="222" rx="12" fill="#202b3c"/>
+    <text x="54" y="123" fill="#fca5a5" font-size="19" font-weight="700">BEFORE</text>
+    <text x="516" y="123" fill="#86efac" font-size="19" font-weight="700">AFTER</text>
+    <text x="54" y="161" fill="#f1f5f9" font-size="16">NaN / Infinity → Source Access HTTP 400</text>
+    <text x="516" y="161" fill="#f1f5f9" font-size="16">Invalid time → null; all reads HTTP 200</text>
+    <text x="54" y="190" fill="#a9b9cf" font-size="15">Quarantine / Operations may emit bad JSON</text>
+    <text x="516" y="190" fill="#a9b9cf" font-size="15">Strict JSON and unchanged stored receipts</text>
+    <rect x="54" y="222" width="390" height="13" rx="6" fill="#3b4555"/>
+    <rect x="54" y="222" width="71" height="13" rx="6" fill="#fca5a5"/>
+    <rect x="516" y="222" width="390" height="13" rx="6" fill="#86efac"/>
+    <text x="54" y="278" fill="#fca5a5" font-size="30" font-weight="700">2 / 11 passed</text>
+    <text x="516" y="278" fill="#86efac" font-size="30" font-weight="700">11 / 11 passed</text>
+    <text x="32" y="340" fill="#a9b9cf" font-size="14">Valid epoch zero, numeric timestamps and ISO legacy dates remain available.</text>
+  </g>
+</svg>

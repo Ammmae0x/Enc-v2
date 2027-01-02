@@ -1638,12 +1638,45 @@ def _check_js_wall(
         )
 
 
+class _VisibleTextExtractor(HTMLParser):
+    """Extract visible text outside script/style/template/noscript and HTML comments."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._skip_depth = 0
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() in ("script", "style", "template", "noscript"):
+            self._skip_depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() in ("script", "style", "template", "noscript") and self._skip_depth > 0:
+            self._skip_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip_depth and data:
+            self.parts.append(data)
+
+
+def _visible_html_text(page_html: str) -> str:
+    parser = _VisibleTextExtractor()
+    try:
+        parser.feed(page_html[:200000])
+        parser.close()
+    except Exception:
+        return ""
+    return " ".join(parser.parts)
+
+
 def _check_login_or_paywall(page_html: str, host: str, *, saw_preview_only: bool = False) -> None:
-    if page_html and _PAYWALL_OR_LOGIN_RE.search(page_html[:200000]):
-        raise ExtractorError(
-            f"{host} requires login, membership, or paywall unlock (public full videos only)",
-            expected=True,
-        )
+    if page_html:
+        visible = _visible_html_text(page_html)
+        if visible and _PAYWALL_OR_LOGIN_RE.search(visible):
+            raise ExtractorError(
+                f"{host} requires login, membership, or paywall unlock (public full videos only)",
+                expected=True,
+            )
     if saw_preview_only:
         raise ExtractorError(
             f"{host} returned only a preview/trailer clip (no playable full video)",
@@ -4840,12 +4873,19 @@ def _validate_public_http_url(url: str) -> tuple[str, str]:
     return text, host
 
 
+_FALLBACK_YTDLP_PREFIX_RE = re.compile(
+    r"^\s*(?:error:\s*)?\[[a-z0-9:._-]{1,48}\]\s+(?:[^\s:][^:]{0,160}:\s+)?",
+    re.IGNORECASE,
+)
+
+
 def is_generic_fallback_eligible(exc_or_msg: Any) -> bool:
     """Return True only when built-in extractors and GenericIE failed due to missing format extraction."""
     if isinstance(exc_or_msg, PermissionError):
         return False
     exc_type = type(exc_or_msg).__name__
-    low = str(exc_or_msg or "").lower()
+    cleaned = _FALLBACK_YTDLP_PREFIX_RE.sub("", str(exc_or_msg or ""), count=1)
+    low = re.sub(r"https?://\S+", " ", cleaned).lower()
     if any(marker in low for marker in _NON_FALLBACK_ERROR_MARKERS):
         return False
     if _NON_FALLBACK_STATUS_RE.search(low) or _NON_FALLBACK_GEO_RE.search(low):

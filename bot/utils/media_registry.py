@@ -3325,7 +3325,22 @@ def looks_like_html_or_error_page(head: bytes) -> bool:
     if b"<!doctype html" in stripped or b"<html" in stripped[:128]:
         return True
     if stripped.startswith(b"{") and any(
-        tok in stripped for tok in (b'"error"', b'"status":"error', b'"status": "error', b'"message"')
+        tok in stripped
+        for tok in (
+            b'"error"',
+            b'"status":"error',
+            b'"status": "error',
+            b'"status":"fail',
+            b'"status": "fail',
+            b'"status":40',
+            b'"status": 40',
+            b'"status":50',
+            b'"status": 50',
+            b'"code":"error',
+            b'"code": "error',
+            b'"detail":',
+            b'"message"',
+        )
     ):
         return True
     return False
@@ -3379,20 +3394,122 @@ def looks_like_image_magic(head: bytes) -> bool:
 # Actionable error classification
 # ---------------------------------------------------------------------------
 
+_YTDLP_PREFIX_RE = re.compile(
+    r"^\s*(?:error:\s*)?\[([a-z0-9:._-]{1,48})\]\s+(?:[^\s:][^:]{0,160}:\s+)?",
+    re.IGNORECASE,
+)
+_HTTP_401_RE = re.compile(
+    r"\b(?:http(?:/\d(?:\.\d)?)?\s*(?:error\s*)?|status\s*[:=]?\s*|code\s*[:=]?\s*|error\s*[:=]?\s*)401\b(?!\s*/\s*\d+\s*bytes?)",
+    re.IGNORECASE,
+)
+_HTTP_403_RE = re.compile(
+    r"\b(?:http(?:/\d(?:\.\d)?)?\s*(?:error\s*)?|status\s*[:=]?\s*|code\s*[:=]?\s*|error\s*[:=]?\s*)403\b(?!\s*/\s*\d+\s*bytes?)",
+    re.IGNORECASE,
+)
+_HEDGED_LOGIN_HINT_RE = re.compile(
+    r"\b(?:may|might|could)\s+(?:be\s+\w+\s+or\s+)?require\s+(?:an?\s+)?(?:login|log\s*in|account|cookie|cookies|sign[- ]?in)\b",
+    re.IGNORECASE,
+)
+_BOT_CHECK_RE = re.compile(
+    r"(?:confirm\s+you(?:'|\u2019|re|\s+are)\s+not\s+a\s+bot"
+    r"|not\s+a\s+bot\b"
+    r"|verify\s+you\s+are\s+human"
+    r"|human\s+verification"
+    r"|anti[- ]bot\s+(?:check|challenge|wall))",
+    re.IGNORECASE,
+)
+_SESSION_EXPIRED_RE = re.compile(
+    r"\b(?:your\s+)?(?:auth(?:orized)?\s+)?session\s+(?:has\s+)?expired\b|\bsession_expired\b",
+    re.IGNORECASE,
+)
+_EXPIRED_SIGNED_QUALIFIERS = (
+    "signature expired",
+    "expired signature",
+    "signature has expired",
+    "token expired",
+    "expired token",
+    "token has expired",
+    "token is expired",
+    "url expired",
+    "url has expired",
+    "link expired",
+    "link has expired",
+    "request has expired",
+    "presigned url expired",
+    "x-amz-expires",
+    "nosuchkey",
+    "access denied: not found",
+    "does not exist",
+)
+_EXPLICIT_LOGIN_MARKERS = (
+    "sign in to view",
+    "sign in to watch",
+    "sign in with cookies",
+    "sign in required",
+    "please sign in",
+    "sign in",
+    "login required",
+    "please log in",
+    "log in to view",
+    "log in to watch",
+    "log in required",
+    "login",
+    "log in",
+    "only available for registered users",
+    "registered users only",
+    "cookie required",
+    "cookies required",
+    "cookies are needed",
+    "cookie, login, or password required",
+    "private video",
+    "content is private",
+    "password-protected",
+    "password required",
+    "account required",
+    "members only",
+    "members-only",
+)
+
+
+def extract_ytdlp_extractor_id(text: str) -> str:
+    """Return a sanitized low-cardinality yt-dlp extractor identifier from `[extractor] id:` text."""
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    match = _YTDLP_PREFIX_RE.match(raw)
+    if not match:
+        return ""
+    ident = match.group(1).strip().lower()
+    if not ident or "://" in ident or len(ident) > 48:
+        return ""
+    return ident
+
+
+def _strip_ytdlp_prefix_and_urls(text: str) -> str:
+    """Strip yt-dlp `[extractor] <video_id>:` prefix and URLs so titles/IDs cannot trigger auth rules."""
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return ""
+    cleaned = _YTDLP_PREFIX_RE.sub("", cleaned, count=1)
+    cleaned = re.sub(r"https?://\S+", " ", cleaned)
+    return cleaned.lower()
+
 
 def classify_media_error(message: str = "", detail: str = "", code: str = "", *, http_status: int | None = None) -> dict[str, str]:
     """Map raw extractor/HTTP errors to clean actionable categories for Dashboard & Telegram."""
-    raw_low = f"{code} {message} {detail}".lower()
-    low = re.sub(r"https?://\S+", " ", raw_low)
+    msg_clean = _strip_ytdlp_prefix_and_urls(message)
+    det_clean = _strip_ytdlp_prefix_and_urls(detail)
+    code_clean = str(code or "").strip().lower()
+    low = f"{code_clean} {msg_clean} {det_clean}".strip()
     status = http_status if type(http_status) is int and 100 <= http_status <= 599 else None
 
-    if code == "auth" or "ssrf" in low or "destination blocked" in low or "private, loopback" in low:
+    if code_clean == "auth" or "ssrf" in low or "destination blocked" in low or "private, loopback" in low:
         return {
             "category": "ssrf_blocked",
             "summary": "Blocked by SSRF safety guard (private or invalid destination).",
         }
     if (
-        code == "disk"
+        code_clean == "disk"
         or "disk space" in low
         or "disk headroom" in low
         or "no space left" in low
@@ -3405,12 +3522,12 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
             "category": "disk_space",
             "summary": "Insufficient disk space available for this download.",
         }
-    if code == "live" or "live stream" in low:
+    if code_clean == "live" or "live stream" in low:
         return {
             "category": "live_stream",
             "summary": "Live streams are not supported.",
         }
-    if code == "height" or "intake limits" in low or "height cap" in low:
+    if code_clean == "height" or "intake limits" in low or "height cap" in low:
         return {
             "category": "height_cap",
             "summary": "Video resolution exceeds the requested quality cap.",
@@ -3428,6 +3545,22 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
         return {
             "category": "malformed_url",
             "summary": "Malformed or invalid URL — check the link syntax.",
+        }
+    if any(
+        k in low
+        for k in (
+            "download truncated",
+            "http download truncated",
+            "incomplete read",
+            "moov atom not found",
+            "invalid data found when processing input",
+            "corrupt media",
+            "corrupt file",
+        )
+    ):
+        return {
+            "category": "corrupt_media",
+            "summary": "Downloaded media was truncated or corrupt.",
         }
     if any(
         k in low
@@ -3483,7 +3616,7 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
     if status in (429, 503) or (
         status is None
         and any(k in low for k in ("too many requests", "rate limit", "rate-limited", "quota exceeded", "bandwidth limit", "service unavailable"))
-    ) or (status is None and re.search(r"\b(?:http(?:/\d(?:\.\d)?)?\s*|status\s*[:=]?\s*|error\s*)(?:429|503)\b", low)):
+    ) or (status is None and re.search(r"\b(?:http(?:/\d(?:\.\d)?)?\s*(?:error\s*)?|status\s*[:=]?\s*|error\s*)(?:429|503)\b", low)):
         return {
             "category": "rate_limited",
             "summary": "Rate-limited or quota exceeded by host — retry shortly.",
@@ -3492,15 +3625,16 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
         status in (404, 410)
         or (
             status == 403
-            and any(k in low for k in ("signature expired", "token expired", "url expired", "request has expired", "nosuchkey", "access denied: not found", "does not exist"))
+            and any(k in low for k in _EXPIRED_SIGNED_QUALIFIERS)
         )
         or (
             status is None
             and "filenotfounderror" not in low
             and "hostname not found" not in low
             and "name or service not known" not in low
+            and not _SESSION_EXPIRED_RE.search(low)
             and (
-                re.search(r"\b(?:404|410)\b", low)
+                re.search(r"\b(?:http(?:/\d(?:\.\d)?)?\s*(?:error\s*)?|status\s*[:=]?\s*)?(?:404|410)\b(?!\s*/\s*\d+\s*bytes?)", low)
                 or any(k in low for k in ("not found", "expired", "removed", "deleted", "gone", "does not exist", "nosuchkey"))
             )
         )
@@ -3527,7 +3661,7 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
             "shield-challenge",
             "establishing a secure connection",
         )
-    ):
+    ) or _BOT_CHECK_RE.search(low):
         return {
             "category": "js_wall",
             "summary": "Protected by a JavaScript/anti-bot challenge (public non-JS links only).",
@@ -3535,43 +3669,82 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
     # Distinguish access restrictions from ordinary account authentication.
     # The legacy canonical cookie message contains "non-paywalled" and is not
     # itself evidence of a paywall.
-    if re.search(r"(?<!non-)\bpaywall(?:ed)?\b", low):
+    if re.search(r"(?<!non-)\bpaywall(?:ed)?\b", low) or any(
+        k in low
+        for k in (
+            "requires a subscription",
+            "subscription required",
+            "available to subscribers",
+            "subscriber-only",
+            "subscribers only",
+        )
+    ):
         return {"category": "paywall", "summary": "Paywall restriction — use the source's permitted download or export."}
     if any(k in low for k in ("age-restricted", "confirm your age", "age verification required", "age-verification restriction")):
         return {"category": "age_verification_required", "summary": "Age-verification restriction — use the source's permitted download or export."}
-    if status == 403 or (status is None and re.search(r"\b(?:http(?:/\d(?:\.\d)?)?\s*|status\s*[:=]?\s*)403\b", low)):
+    if status == 401 and _SESSION_EXPIRED_RE.search(low):
+        return {
+            "category": "session_expired",
+            "summary": "Session expired (HTTP 401) — renew the authorized session or provide a public link.",
+        }
+    if status == 401:
+        return {
+            "category": "auth_required",
+            "summary": "Authentication required (HTTP 401) — valid credentials or a public link are required.",
+        }
+    if status == 403 or (status is None and re.search(r"\b(?:http(?:/\d(?:\.\d)?)?\s*|status\s*[:=]?\s*)403\b(?!\s*/\s*\d+\s*bytes?)", low)):
         return {
             "category": "forbidden",
             "summary": "Access forbidden (HTTP 403) — blocked by host anti-bot or datacenter IP policy.",
         }
+    if _SESSION_EXPIRED_RE.search(low):
+        return {
+            "category": "session_expired",
+            "summary": "Session expired — renew the authorized session or provide a public link.",
+        }
+    if (
+        code_clean == "unsupported"
+        or "unsupported url" in low
+        or "player unsupported" in low
+    ):
+        return {
+            "category": "unsupported",
+            "summary": "Unsupported URL or no playable extractor matched.",
+        }
     if any(
         k in low
         for k in (
-            "sign in",
-            "login",
-            "log in",
-            "cookie required",
-            "cookies required",
-            "cookies are needed",
-            "use --cookies",
-            "private video",
-            "password-protected",
-            "password required",
-            "account required",
-            "members only",
-            "members-only",
+            "no video formats found",
+            "no formats found",
+            "unable to extract flashvars",
+            "unable to extract video",
+            "failed to parse json",
+            "jsondecodeerror",
+        )
+    ):
+        return {
+            "category": "extractor_no_formats",
+            "summary": "No playable video formats were found on this page (removed media or site layout change).",
+        }
+    has_hedged_hint = bool(_HEDGED_LOGIN_HINT_RE.search(low))
+    if not has_hedged_hint and (
+        any(k in low for k in _EXPLICIT_LOGIN_MARKERS)
+        or (
+            "use --cookies" in low
+            and "report this issue" not in low
+            and "unable to extract" not in low
         )
     ):
         return {
             "category": "cookie_required",
             "summary": "Cookie, login, or password required — only public non-paywalled videos are supported.",
         }
-    if status == 401 or (status is None and (re.search(r"\b401\b", low) or "unauthorized" in low)):
+    if status is None and (_HTTP_401_RE.search(low) or "unauthorized" in low):
         return {
             "category": "auth_required",
             "summary": "Authentication required (HTTP 401) — valid credentials or a public link are required.",
         }
-    if status == 403 or (status is None and (re.search(r"\b403\b", low) or "forbidden" in low)):
+    if status is None and (_HTTP_403_RE.search(low) or "forbidden" in low):
         return {
             "category": "forbidden",
             "summary": "Access forbidden (HTTP 403) — blocked by host anti-bot or datacenter IP policy.",
@@ -3580,11 +3753,6 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
         return {
             "category": "tls_error",
             "summary": "TLS/SSL certificate verification failed for this host.",
-        }
-    if "no video formats found" in low or "no formats found" in low:
-        return {
-            "category": "extractor_no_formats",
-            "summary": "No playable video formats were found on this page (removed media or site layout change).",
         }
     if (
         any(
@@ -3613,11 +3781,6 @@ def classify_media_error(message: str = "", detail: str = "", code: str = "", *,
         return {
             "category": "timeout",
             "summary": "Download timed out or connection stalled.",
-        }
-    if code == "unsupported" or "unsupported url" in low or "player unsupported" in low:
-        return {
-            "category": "unsupported",
-            "summary": "Unsupported URL or no playable extractor matched.",
         }
     clean_fallback = " ".join(str(message or detail or "Media fetch failed").split())[:220]
     return {"category": "failed", "summary": clean_fallback}

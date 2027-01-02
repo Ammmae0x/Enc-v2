@@ -32,8 +32,54 @@ NON_LOGIN_BLOCK_CATEGORIES = frozenset(
         "live_stream",
         "height_cap",
         "non_video",
+        "corrupt_media",
     }
 )
+
+CANONICAL_DIAGNOSTIC_MAP: dict[str, str] = {
+    "public_ok": "PUBLIC_OK",
+    "ok": "PUBLIC_OK",
+    "unsupported": "UNSUPPORTED_EXTRACTOR",
+    "malformed_url": "UNSUPPORTED_EXTRACTOR",
+    "live_stream": "UNSUPPORTED_EXTRACTOR",
+    "extractor_no_formats": "PUBLIC_METADATA_CHANGED",
+    "public_metadata_changed": "PUBLIC_METADATA_CHANGED",
+    "cookie_config_error": "PUBLIC_METADATA_CHANGED",
+    "expired_or_404": "MISSING_OR_EXPIRED_MEDIA",
+    "timeout": "TRANSIENT_NETWORK",
+    "transient_network": "TRANSIENT_NETWORK",
+    "network": "TRANSIENT_NETWORK",
+    "tls_error": "TRANSIENT_NETWORK",
+    "rate_limited": "RATE_LIMITED",
+    "cdn_rate_limit": "RATE_LIMITED",
+    "forbidden": "FORBIDDEN_UNCLASSIFIED",
+    "unauthorized_source": "FORBIDDEN_UNCLASSIFIED",
+    "cookie_required": "AUTH_REQUIRED_CONFIRMED",
+    "auth_required": "AUTH_REQUIRED_CONFIRMED",
+    "login_required": "AUTH_REQUIRED_CONFIRMED",
+    "private_content": "AUTH_REQUIRED_CONFIRMED",
+    "session_expired": "SESSION_EXPIRED",
+    "session_revoked": "SESSION_EXPIRED",
+    "js_wall": "CAPTCHA_OR_ACCESS_POLICY_BLOCK",
+    "ssrf_blocked": "CAPTCHA_OR_ACCESS_POLICY_BLOCK",
+    "age_verification_required": "CAPTCHA_OR_ACCESS_POLICY_BLOCK",
+    "drm_protected": "DRM_PAYWALL_GEO_RESTRICTED",
+    "paywall": "DRM_PAYWALL_GEO_RESTRICTED",
+    "geo_blocked": "DRM_PAYWALL_GEO_RESTRICTED",
+    "corrupt_media": "CORRUPT_MEDIA",
+    "non_video": "CORRUPT_MEDIA",
+    "empty_body": "CORRUPT_MEDIA",
+}
+_CANONICAL_CODES = frozenset(CANONICAL_DIAGNOSTIC_MAP.values())
+
+
+def canonical_diagnostic_code(category: str | None) -> str:
+    """Project internal error_category values onto the Stage 2 diagnostic taxonomy."""
+    key = str(category or "").strip().lower()
+    if key in CANONICAL_DIAGNOSTIC_MAP:
+        return CANONICAL_DIAGNOSTIC_MAP[key]
+    upper = key.upper()
+    return upper if upper in _CANONICAL_CODES else "UNCLASSIFIED"
 
 
 class ReportedSourceAccessFailure(RuntimeError):
@@ -78,6 +124,7 @@ def group_failure_diagnostics(records: list[dict[str, Any]]) -> list[dict[str, A
             bucket = {
                 "canonical_origin": origin,
                 "category": category,
+                "diagnostic_code": canonical_diagnostic_code(category),
                 "extractor": extractor,
                 "ytdlp_version": version,
                 "count": 0,

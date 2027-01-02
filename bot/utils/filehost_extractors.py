@@ -912,6 +912,15 @@ class FilesterIE(_BoundedResponseMixin, InfoExtractor):
                     break
             except ExtractorError as exc:
                 last_err = _scrub_secret_text(exc)
+                cause = getattr(exc, "cause", None) or exc.__cause__
+                status = getattr(exc, "status", None) or getattr(cause, "status", None)
+                low_err = last_err.lower()
+                if status in (401, 403, 404, 410, 429) or re.search(
+                    r"\b(?:http(?:/\d(?:\.\d)?)?\s*(?:error\s*)?|status\s*[:=]?\s*)(?:401|403|404|410|429)\b"
+                    r"|cloudflare|turnstile|ddos-guard|captcha|js challenge",
+                    low_err,
+                ):
+                    raise
         if not token_data:
             raise ExtractorError(
                 last_err or "Filester failed to generate a download link",

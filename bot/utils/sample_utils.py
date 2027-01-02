@@ -1696,7 +1696,8 @@ async def run_crftest(
             if "libsvtav1" in argv:
                 from bot.utils.av1_probe_admission import validate_av1_probe_output
 
-                await validate_av1_probe_output(test_out, run_subprocess_exec)
+                await validate_av1_probe_output(test_out, run_subprocess_exec,
+                                                expected_duration=actual_sample_dur, require_video_duration=True)
             sample_bytes = await file_io(os.path.getsize, test_out)
             # The report only uses size and elapsed time, not the encoded
             # test file. Keep at most one such output on disk at a time.

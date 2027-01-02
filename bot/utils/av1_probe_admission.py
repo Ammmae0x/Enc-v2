@@ -151,14 +151,57 @@ def _unique_validation_fields(pairs):
     return obj
 
 
-async def validate_av1_probe_output(path, runner):
+def _positive_sample_duration(value):
+    """Parse bounded finite positive ffprobe duration evidence."""
+    import math
+
+    if type(value) not in (int, float, str) or (isinstance(value, str) and len(value) > 32):
+        return None
+    try:
+        duration = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return duration if math.isfinite(duration) and duration > 0 else None
+
+
+def _validate_sample_duration(payload, stream, expected, *, require_video_duration):
+    """Do not extrapolate known incomplete samples using the intended length.
+
+    Matroska frequently lacks stream.duration. Its container duration is
+    video-specific only with one stream. A mixed container can demonstrate
+    a short total interval but cannot prove full video coverage by itself.
+    """
+    tolerance = max(0.1, min(0.25, expected * 0.05))
+    fmt = payload.get("format")
+    fmt = fmt if isinstance(fmt, dict) else {}
+    video_duration = _positive_sample_duration(stream.get("duration"))
+    container_duration = _positive_sample_duration(fmt.get("duration"))
+    if video_duration is None and type(fmt.get("nb_streams")) is int and fmt["nb_streams"] == 1:
+        video_duration = container_duration
+    if video_duration is not None:
+        if abs(video_duration - expected) > tolerance:
+            raise RuntimeError("AV1 sample duration differs from the requested interval")
+    elif container_duration is not None and container_duration + tolerance < expected:
+        raise RuntimeError("AV1 sample duration is shorter than the requested interval")
+    elif require_video_duration:
+        raise RuntimeError("AV1 sample has no verified video duration")
+
+
+async def validate_av1_probe_output(path, runner, *, expected_duration=None, require_video_duration=False):
     """Require a bounded decoding witness before using disposable AV1 bytes.
 
     A successful encoder/metadata probe can still describe a malformed
-    AV1 temporal unit. Only the first 32 video packets are examined; this
-    is not a full-file quality or corruption scan.
+    AV1 temporal unit. Only the first 32 video packets are decoded; when
+    requested, duration metadata also rejects an incomplete sample interval.
+    This is not a full-file quality or corruption scan.
     """
     import json
+
+    if expected_duration is not None:
+        if type(expected_duration) not in (int, float) or _positive_sample_duration(expected_duration) is None:
+            raise ValueError("Invalid expected AV1 sample duration")
+    elif require_video_duration:
+        raise ValueError("Expected AV1 sample duration required")
 
     from bot.utils.av1_admission import is_small_av1_cgroup, small_cgroup_av1_headroom
     from bot.utils.probe_memory import run_watched_probe
@@ -175,7 +218,8 @@ async def validate_av1_probe_output(path, runner):
         "ffprobe", "-v", "error", "-threads", "1",
         "-protocol_whitelist", "file", "-select_streams", "V:0",
         "-read_intervals", "%+#32", "-count_frames",
-        "-show_entries", "stream=codec_name,nb_read_frames", "-of", "json",
+        "-show_entries", ("stream=codec_name,nb_read_frames,duration:format=duration,nb_streams"
+                          if expected_duration is not None else "stream=codec_name,nb_read_frames"), "-of", "json",
         "-i", str(path),
     ]
 
@@ -202,5 +246,8 @@ async def validate_av1_probe_output(path, runner):
             raise ValueError("No decoded AV1 picture")
     except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise RuntimeError("AV1 sample has no verified decoded picture") from exc
+    if expected_duration is not None:
+        _validate_sample_duration(payload, stream, float(expected_duration),
+                                  require_video_duration=require_video_duration)
 
 

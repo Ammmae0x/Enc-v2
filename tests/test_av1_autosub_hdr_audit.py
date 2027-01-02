@@ -94,7 +94,7 @@ async def test_crf_sample_rejects_unverified_av1_before_using_size(monkeypatch):
     cmd = ["ffmpeg", "-i", "in.mkv", "-c:v", "libsvtav1", "out.mkv"]
     with pytest.raises(RuntimeError, match="Invalid AV1 sample"):
         await media_sampling.sample(cmd, "out.mkv", "sample.mkv", 0, 1)
-    validate.assert_awaited_once_with("sample.mkv", sample_utils.run_subprocess_exec)
+    validate.assert_awaited_once_with("sample.mkv", sample_utils.run_subprocess_exec, expected_duration=1)
 
 
 @pytest.mark.parametrize("candidate,status", [("37.15", "full_evidence_required"), ("37.14", "rejected")])

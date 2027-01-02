@@ -25,8 +25,8 @@ from bot.utils.av1_lossless_stage import (
 )
 from bot.utils.av1_retention_clock import parse_sample_video_packet_bytes
 from bot.utils.av1_shared_scout import (
-    _FILTER, _profile_stream_consistent, _shape, direct_source_shape, measured_stage_metadata,
-    measured_native720_hevc8_metadata, portrait_aspect_verified,
+    _FILTER, _profile_stream_consistent, _shape, _unqualified_display_matrix, direct_source_shape,
+    measured_stage_metadata, measured_native720_hevc8_metadata, portrait_aspect_verified,
     quality_first_display_color_qualified, read_bounded_scout_stats, run_shared_psnr_scout,
     sample_cadence,
 )
@@ -616,7 +616,8 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset
         argv.extend(["-read_intervals", f"{window_offset}%{window_offset + 5}"])
     argv.extend(["-show_frames", "-show_streams", "-show_entries",
         "frame=best_effort_timestamp_time:stream=codec_name,width,height,pix_fmt,field_order,"
-        "color_transfer,sample_aspect_ratio,color_range,chroma_location,color_space,color_primaries",
+        "color_transfer,sample_aspect_ratio,color_range,chroma_location,color_space,color_primaries:"
+        "stream_side_data=side_data_type,rotation,displaymatrix",
         "-of", "json", "-i", str(path),
     ])
     stdout, _ = await _run_bounded(argv, runner, floor=320, timeout=12.0, max_stdout=131072)
@@ -626,6 +627,10 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset
         if len(streams) != 1:
             raise ValueError("Missing primary video")
         stream = streams[0]
+        # Do not silently erase a reflection or scale matrix by reducing the
+        # witness to coded geometry and a normalized presentation clock.
+        if not isinstance(stream, dict) or _unqualified_display_matrix(stream):
+            raise ValueError("Unqualified sample display transform")
         if retention_ffv1_10bit_stage and (not isinstance(stream, dict) or stream.get("codec_name") != "ffv1"
                 or stream.get("pix_fmt") != "yuv420p10le"
                 or (stream.get("width"), stream.get("height")) != (1920, 1080)):

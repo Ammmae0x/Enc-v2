@@ -87,6 +87,19 @@ def quality_first_display_color_qualified(original, stage, reference, candidate)
     return True
 
 
+def _unqualified_display_matrix(stream):
+    """A zero rotation angle does not establish an identity display matrix."""
+    side_data = stream.get("side_data_list")
+    if side_data is None:
+        return False
+    return not isinstance(side_data, list) or any(
+        not isinstance(row, dict)
+        or row.get("side_data_type") == "Display Matrix"
+        or "displaymatrix" in row
+        for row in side_data
+    )
+
+
 def _profile_stream_consistent(profile):
     """Reject known contradictions before measuring a selected visual stream.
 
@@ -140,7 +153,8 @@ def _profile_stream_consistent(profile):
     side_data = primary.get("side_data_list")
     disposition = primary.get("disposition")
     return not (
-        (isinstance(tags, dict) and nonzero_rotation(tags.get("rotate")))
+        _unqualified_display_matrix(primary)
+        or (isinstance(tags, dict) and nonzero_rotation(tags.get("rotate")))
         or (isinstance(side_data, list) and any(
             isinstance(row, dict) and nonzero_rotation(row.get("rotation")) for row in side_data))
         or (isinstance(disposition, dict) and disposition.get("attached_pic") not in (None, 0))

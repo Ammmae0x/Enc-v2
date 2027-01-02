@@ -13,6 +13,7 @@ from . import download as facade
 class YtDlp:
     async def start2(self, dl, file, message, e):
         self.host_cooldown_deferred = False
+        self.download_error_meta = {}
         try:
             await self.log_download()
             self.time = ttt = facade.time.time()
@@ -198,15 +199,56 @@ class YtDlp:
             raise
 
         except Exception as err:
+            import re as _re
+
             from bot.utils.host_circuit_breaker import HostCoolingDownError
 
             if isinstance(err, HostCoolingDownError):
                 self.host_cooldown_deferred = True
                 self.download_error = str(err)
+                try:
+                    from bot.utils.host_telemetry import record_download_event
+
+                    record_download_event(
+                        str(getattr(self, "uri", "") or ""),
+                        ok=False,
+                        mode="authorized" if getattr(self, "authorized_source_used", False) else ("yt-dlp" if self.yt_height is not None else "direct-http"),
+                        error_category="rate_limited",
+                        stage="cooldown_defer",
+                        retry_reason="host_cooldown",
+                        session_state="authorized" if getattr(self, "authorized_source_used", False) else "public",
+                    )
+                except Exception:
+                    pass
                 await self.clean_download()
                 self.un_register()
                 return None
-            self.download_error = self.download_error or str(err) or "Download error"
+            meta = {}
+            err_cat = getattr(err, "error_category", None)
+            if isinstance(err_cat, str) and err_cat.strip():
+                meta["error_category"] = err_cat.strip().lower()[:48]
+            raw_status = getattr(err, "http_status", None)
+            if type(raw_status) is not int:
+                raw_status = getattr(err, "status", None)
+            if type(raw_status) is int and 100 <= raw_status <= 599:
+                meta["http_status"] = raw_status
+            if not getattr(self, "authorized_source_used", False):
+                err_ext = getattr(err, "extractor", None)
+                if isinstance(err_ext, str) and err_ext.strip():
+                    meta["extractor"] = err_ext.strip().lower()[:48]
+            err_ver = getattr(err, "ytdlp_version", None)
+            if isinstance(err_ver, str) and err_ver.strip():
+                meta["ytdlp_version"] = err_ver.strip()[:32]
+            if meta:
+                self.download_error_meta = meta
+            err_text = str(err) or "Download error"
+            if type(raw_status) is int and 100 <= raw_status <= 599 and ("url=" in err_text.lower() or "http://" in err_text.lower() or "https://" in err_text.lower()):
+                err_msg = str(getattr(err, "message", "") or "").strip()
+                err_msg = _re.sub(r"https?://\S+", "[redacted-url]", err_msg)
+                err_text = f"HTTP Error {raw_status}: {err_msg}" if err_msg else f"HTTP Error {raw_status}"
+            elif "https://" in err_text.lower() or "http://" in err_text.lower():
+                err_text = _re.sub(r"https?://\S+", "[redacted-url]", err_text)
+            self.download_error = self.download_error or err_text or "Download error"
             await self.clean_download()
             self.un_register()
             # The worker already emitted an actionable, redacted error for

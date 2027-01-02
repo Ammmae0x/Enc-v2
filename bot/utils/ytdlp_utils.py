@@ -634,6 +634,24 @@ def _log_worker_failure(
     return classified
 
 
+def _sanitize_extractor_label(raw: Any) -> str:
+    text = str(raw or "").strip().lower()
+    if not text or "://" in text or "?" in text or "&" in text or "/" in text or "@" in text or "=" in text:
+        return ""
+    return text[:48]
+
+
+def _sanitize_stage_timings(raw: Any) -> dict[str, float]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, float] = {}
+    for key in ("preflight_ms", "resolve_ms", "download_ms", "merge_ms", "verify_ms"):
+        val = raw.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val >= 0.0:
+            out[key] = round(min(86_400_000.0, float(val)), 1)
+    return out
+
+
 def _public_worker_error(classified: dict[str, str], error_box: dict[str, Any]) -> RuntimeError:
     """Carry a logged source-access denial without losing status/retry headers."""
     error_type = (
@@ -653,6 +671,12 @@ def _public_worker_error(classified: dict[str, str], error_box: dict[str, Any]) 
     ra_hdr = error_box.get("retry_after")
     if ra_hdr not in (None, ""):
         error.headers = {"Retry-After": str(ra_hdr)}
+    ext_label = _sanitize_extractor_label(error_box.get("extractor"))
+    if ext_label:
+        error.extractor = ext_label
+    timings = _sanitize_stage_timings(error_box.get("stage_timings"))
+    if timings:
+        error.stage_timings = timings
     try:
         import yt_dlp.version
 
@@ -1233,7 +1257,26 @@ def _is_retryable_token_error(error_box: dict[str, Any]) -> bool:
         )
     ):
         return False
-    return any(tok in detail for tok in ("http error 403", "403 forbidden", "token expired", "signature expired"))
+    return any(
+        tok in detail
+        for tok in (
+            "token expired",
+            "expired token",
+            "token has expired",
+            "token is expired",
+            "signature expired",
+            "expired signature",
+            "signature has expired",
+            "presigned url expired",
+            "url expired",
+            "url has expired",
+            "link expired",
+            "link has expired",
+            "request has expired",
+            "x-amz-expires",
+            "access denied: expired",
+        )
+    )
 
 
 _MIN_FIRST_BYTE_STALL_TIMEOUT_S = 60.0
@@ -1276,6 +1319,7 @@ async def download(
     authorized_session: Any = None,
 ) -> str:
     """Download a single video via the isolated SSRF-guarded worker and merge streams in parent."""
+    preflight_t0 = _progress_clock()
     url, quality = await validate(url, height)
     target = Path(target).absolute()
     reserve = max(0, int(float(conf.DISK_MIN_FREE_GB or 0) * (1 << 30)))
@@ -1316,6 +1360,8 @@ async def download(
     else:
         eff_stall = float(stall_timeout)
     host = "authorized-source" if auth_mode else (urlsplit(url).hostname or "").lower()
+    session_state_label = "authorized" if auth_mode else "public"
+    preflight_ms = max(0.0, (_progress_clock() - preflight_t0) * 1000.0)
     max_attempts = 1 if auth_mode else 2
 
     for attempt in range(max_attempts):
@@ -1406,6 +1452,18 @@ async def download(
                         await asyncio.wait({reader}, timeout=min(0.25, max(0.05, eff_stall / 4.0)) if eff_stall > 0 else 0.25)
                     if stalled:
                         if not auth_mode and attempt == 0:
+                            from bot.utils.host_telemetry import record_download_event
+
+                            record_download_event(
+                                host,
+                                ok=False,
+                                mode="yt-dlp",
+                                error_category="timeout",
+                                stage="backoff",
+                                duration_ms=max(0.0, (_progress_clock() - t0) * 1000.0),
+                                retry_reason="stall_retry",
+                                session_state=session_state_label,
+                            )
                             LOGS.warning("[ytdlp] download stalled host=%s (%s); retrying once", host, stall_reason)
                             continue
                         from bot.utils.host_telemetry import record_download_event
@@ -1415,6 +1473,9 @@ async def download(
                             ok=False,
                             mode="authorized" if auth_mode else "yt-dlp",
                             error_category="timeout",
+                            stage="download",
+                            duration_ms=max(0.0, (_progress_clock() - t0) * 1000.0),
+                            session_state=session_state_label,
                         )
                         raise RuntimeError("failed" if auth_mode else f"Download stalled ({stall_reason})")
                     rc = await reader
@@ -1424,7 +1485,23 @@ async def download(
                             if auth_mode
                             else _log_worker_failure("download", rc, error_box)
                         )
+                        err_ext = "" if auth_mode else _sanitize_extractor_label(error_box.get("extractor"))
+                        err_status = error_box.get("http_status")
                         if not auth_mode and attempt == 0 and _is_retryable_token_error(error_box):
+                            from bot.utils.host_telemetry import record_download_event
+
+                            record_download_event(
+                                host,
+                                ok=False,
+                                mode="yt-dlp",
+                                error_category=classified["category"],
+                                extractor=err_ext,
+                                http_status=err_status,
+                                stage="backoff",
+                                duration_ms=max(0.0, (_progress_clock() - t0) * 1000.0),
+                                retry_reason="expired_token_retry",
+                                session_state=session_state_label,
+                            )
                             LOGS.warning("[ytdlp] expired CDN token suspected host=%s; retrying with fresh extraction", host)
                             continue
                         from bot.utils.host_telemetry import record_download_event
@@ -1434,17 +1511,27 @@ async def download(
                             ok=False,
                             mode="authorized" if auth_mode else "yt-dlp",
                             error_category=classified["category"],
+                            extractor=err_ext,
+                            http_status=err_status,
+                            stage="download",
+                            duration_ms=max(0.0, (_progress_clock() - t0) * 1000.0),
+                            session_state=session_state_label,
                         )
                         if auth_mode:
                             raise RuntimeError(classified["category"])
                         raise _public_worker_error(classified, error_box)
                 await _guard(folder, reserve)
+                res_ext = "" if auth_mode else _sanitize_extractor_label(result_box.get("extractor"))
+                worker_timings = _sanitize_stage_timings(result_box.get("stage_timings"))
                 folder_path = Path(folder)
                 files = list(result_box.get("files") or ())
+                merge_ms = 0.0
                 if len(files) >= 2:
+                    merge_t0 = _progress_clock()
                     source = await _merge_streams(
                         files, folder_path, reserve=reserve, cancelled=cancelled, auth_mode=auth_mode
                     )
+                    merge_ms = max(0.0, (_progress_clock() - merge_t0) * 1000.0)
                 elif len(files) == 1:
                     source = _safe_child_path(folder_path, str(files[0].get("path") or ""))
                 else:
@@ -1458,6 +1545,7 @@ async def download(
                         ]
                         if len(candidates) == 1:
                             source = candidates[0]
+                verify_t0 = _progress_clock()
                 stat_size = (await asyncio.to_thread(source.stat)).st_size
                 if not stat_size:
                     from bot.utils.host_telemetry import record_download_event
@@ -1467,6 +1555,10 @@ async def download(
                         ok=False,
                         mode="authorized" if auth_mode else "yt-dlp",
                         error_category="empty_body",
+                        extractor=res_ext,
+                        stage="verify",
+                        duration_ms=max(0.0, (_progress_clock() - verify_t0) * 1000.0),
+                        session_state=session_state_label,
                     )
                     raise RuntimeError("failed" if auth_mode else "Empty video from yt-dlp")
                 if await asyncio.to_thread(_file_starts_with_html, source):
@@ -1477,6 +1569,10 @@ async def download(
                         ok=False,
                         mode="authorized" if auth_mode else "yt-dlp",
                         error_category="non_video",
+                        extractor=res_ext,
+                        stage="verify",
+                        duration_ms=max(0.0, (_progress_clock() - verify_t0) * 1000.0),
+                        session_state=session_state_label,
                     )
                     raise RuntimeError(
                         "auth_blocked"
@@ -1491,6 +1587,10 @@ async def download(
                         ok=False,
                         mode="authorized" if auth_mode else "yt-dlp",
                         error_category="non_video",
+                        extractor=res_ext,
+                        stage="verify",
+                        duration_ms=max(0.0, (_progress_clock() - verify_t0) * 1000.0),
+                        session_state=session_state_label,
                     )
                     raise RuntimeError(
                         "failed"
@@ -1508,6 +1608,10 @@ async def download(
                         ok=False,
                         mode="authorized" if auth_mode else "yt-dlp",
                         error_category=classified["category"],
+                        extractor=res_ext,
+                        stage="verify",
+                        duration_ms=max(0.0, (_progress_clock() - verify_t0) * 1000.0),
+                        session_state=session_state_label,
                     )
                     raise RuntimeError("failed" if auth_mode else classified["summary"]) from exc
                 actual_height = profile.get("height", 0) or 0
@@ -1523,8 +1627,13 @@ async def download(
                         ok=False,
                         mode="authorized" if auth_mode else "yt-dlp",
                         error_category="height_cap",
+                        extractor=res_ext,
+                        stage="verify",
+                        duration_ms=max(0.0, (_progress_clock() - verify_t0) * 1000.0),
+                        session_state=session_state_label,
                     )
                     raise RuntimeError("height" if auth_mode else "Cannot verify video within the requested height cap")
+                verify_ms = max(0.0, (_progress_clock() - verify_t0) * 1000.0)
                 if cancelled():
                     raise asyncio.CancelledError
                 await asyncio.to_thread(os.replace, source, target)
@@ -1560,20 +1669,32 @@ async def download(
                         LOGS.debug("[ytdlp] on_meta callback failed (non-fatal): %s", meta_exc)
                 from bot.utils.host_telemetry import record_download_event
 
+                resolve_ms = float(worker_timings.get("resolve_ms") or 0.0)
+                dl_ms = float(worker_timings.get("download_ms") or 0.0)
                 record_download_event(
                     host,
                     ok=True,
                     speed_mbs=speed_mbs,
                     size_mb=size_mb,
                     mode=dl_mode,
+                    extractor=res_ext,
+                    stage="complete",
+                    duration_ms=elapsed * 1000.0,
+                    session_state=session_state_label,
                 )
                 LOGS.info(
-                    "[ytdlp] download ok host=%s mode=%s size_mb=%.2f speed_mbs=%.2f duration_s=%.2f height=%d",
+                    "[ytdlp] download ok host=%s extractor=%s mode=%s size_mb=%.2f speed_mbs=%.2f "
+                    "preflight_ms=%.0f resolve_ms=%.0f download_ms=%.0f merge_ms=%.0f verify_ms=%.0f height=%d",
                     host,
+                    res_ext or "unknown",
                     dl_mode,
                     size_mb,
                     speed_mbs,
-                    elapsed,
+                    preflight_ms,
+                    resolve_ms,
+                    dl_ms,
+                    merge_ms,
+                    verify_ms,
                     int(actual_height),
                 )
                 return str(target)

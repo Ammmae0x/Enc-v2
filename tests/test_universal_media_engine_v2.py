@@ -473,7 +473,7 @@ async def test_download_stall_watchdog_token_retry_and_html_rejection(tmp_path, 
         calls["n"] += 1
         stream = asyncio.StreamReader()
         if calls["n"] == 1:
-            stream.feed_data((json.dumps({"type": "error", "code": "failed", "message": "HTTP 403", "detail": "HTTP Error 403: Forbidden"}) + "\n").encode())
+            stream.feed_data((json.dumps({"type": "error", "code": "failed", "message": "HTTP 403", "detail": "HTTP Error 403: Signature expired"}) + "\n").encode())
             stream.feed_eof()
             return SimpleNamespace(returncode=1, stdin=Mock(write=Mock(), drain=AsyncMock(), close=Mock()), stdout=stream, wait=AsyncMock(return_value=1), kill=Mock())
         (Path(cwd) / "media.mp4").write_bytes(b"\x00\x00\x00\x18ftypisom" + b"\x00" * 64)

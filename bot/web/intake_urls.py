@@ -96,7 +96,11 @@ async def enqueue_direct_url(
                     order=order,
                 )
             except (ValueError, RuntimeError, TimeoutError) as exc:
-                classified = media_registry.classify_media_error(str(exc))
+                raw_status = getattr(exc, "http_status", None)
+                if type(raw_status) is not int:
+                    raw_status = getattr(exc, "status", None)
+                http_status = raw_status if type(raw_status) is int and 100 <= raw_status <= 599 else None
+                classified = media_registry.classify_media_error(str(exc), http_status=http_status)
                 status = 504 if isinstance(exc, TimeoutError) else 400
                 raise facade.APIError(classified["summary"], status) from exc
             force_name = facade._sanitize_optional_rename(data.get("rename")) if len(extracted["items"]) == 1 else None
@@ -479,7 +483,11 @@ async def enqueue_bulk_urls(
                         if isinstance(exc, TimeoutError)
                         else "Collection expansion failed"
                     )
-                    classified = media_registry.classify_media_error(err_msg)
+                    raw_status = getattr(exc, "http_status", None)
+                    if type(raw_status) is not int:
+                        raw_status = getattr(exc, "status", None)
+                    http_status = raw_status if type(raw_status) is int and 100 <= raw_status <= 599 else None
+                    classified = media_registry.classify_media_error(err_msg, http_status=http_status)
                     errors.append({
                         "index": index,
                         "url": raw_url[:200],

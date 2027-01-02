@@ -1233,6 +1233,7 @@ def _build_merge_argv(stream_entries: list[tuple[Path, dict[str, Any]]], output_
     has_explicit_audio = any(
         str(meta.get("acodec") or "").lower() not in ("", "none") for _, meta in stream_entries
     )
+    mapped_implicit_video = False
     audio_out_idx = 0
     bsf_args: list[str] = []
     if has_explicit_video or has_explicit_audio:
@@ -1243,6 +1244,9 @@ def _build_merge_argv(stream_entries: list[tuple[Path, dict[str, Any]]], output_
             ext = str(meta.get("ext") or "").lower()
             if vcodec not in ("", "none"):
                 argv.extend(["-map", f"{idx}:v:0"])
+            elif not has_explicit_video and not mapped_implicit_video and vcodec == "" and acodec == "":
+                argv.extend(["-map", f"{idx}:v:0"])
+                mapped_implicit_video = True
             if acodec not in ("", "none"):
                 argv.extend(["-map", f"{idx}:a:0"])
                 is_adts = (
@@ -1569,7 +1573,12 @@ async def download(
                 first_byte_timeout = (
                     max(eff_stall, _MIN_FIRST_BYTE_STALL_TIMEOUT_S) if eff_stall > 0 else 0.0
                 )
-                async with asyncio.timeout(3600):
+                max_dl_raw = os.environ.get("YTDLP_MAX_DOWNLOAD_SECONDS", "")
+                try:
+                    max_dl_s = max(60.0, min(86400.0, float(max_dl_raw))) if max_dl_raw else 14400.0
+                except ValueError:
+                    max_dl_s = 14400.0
+                async with asyncio.timeout(max_dl_s):
                     while not reader.done():
                         if cancelled():
                             raise asyncio.CancelledError
@@ -1608,16 +1617,25 @@ async def download(
                             continue
                         from bot.utils.host_telemetry import record_download_event
 
+                        stall_ms = max(0.0, (_progress_clock() - t0) * 1000.0)
                         record_download_event(
                             host,
                             ok=False,
                             mode="authorized" if auth_mode else "yt-dlp",
                             error_category="timeout",
+                            evidence_code="download_stalled",
                             stage="download",
-                            duration_ms=max(0.0, (_progress_clock() - t0) * 1000.0),
+                            duration_ms=stall_ms,
                             session_state=session_state_label,
                         )
-                        raise RuntimeError("failed" if auth_mode else f"Download stalled ({stall_reason})")
+                        stall_err = RuntimeError("failed" if auth_mode else f"Download stalled ({stall_reason})")
+                        stall_err.error_category = "timeout"
+                        stall_err.evidence_code = "download_stalled"
+                        stall_err.stage = "download"
+                        stall_err.phase = "stall_watchdog"
+                        stall_err.exc_class = "TimeoutError"
+                        stall_err.elapsed_ms = round(stall_ms, 1)
+                        raise stall_err
                     rc = await reader
                     if rc:
                         attempt_ms = max(0.0, (_progress_clock() - t0) * 1000.0)
@@ -1720,6 +1738,20 @@ async def download(
                         if len(candidates) == 1:
                             source = candidates[0]
                 verify_t0 = _progress_clock()
+
+                def _make_verify_error(msg: str, *, category: str, evidence_code: str, phase: str) -> RuntimeError:
+                    ver_ms = max(0.0, (_progress_clock() - verify_t0) * 1000.0)
+                    err = RuntimeError(msg)
+                    err.error_category = category
+                    err.evidence_code = evidence_code
+                    err.stage = "verify"
+                    err.phase = phase
+                    err.exc_class = "RuntimeError"
+                    if res_ext:
+                        err.extractor = res_ext
+                    err.elapsed_ms = round(ver_ms, 1)
+                    return err
+
                 stat_size = (await asyncio.to_thread(source.stat)).st_size
                 if not stat_size:
                     from bot.utils.host_telemetry import record_download_event
@@ -1729,12 +1761,18 @@ async def download(
                         ok=False,
                         mode="authorized" if auth_mode else "yt-dlp",
                         error_category="empty_body",
+                        evidence_code="empty_body",
                         extractor=res_ext,
                         stage="verify",
                         duration_ms=max(0.0, (_progress_clock() - verify_t0) * 1000.0),
                         session_state=session_state_label,
                     )
-                    raise RuntimeError("failed" if auth_mode else "Empty video from yt-dlp")
+                    raise _make_verify_error(
+                        "failed" if auth_mode else "Empty video from yt-dlp",
+                        category="empty_body",
+                        evidence_code="empty_body",
+                        phase="size_check",
+                    )
                 if await asyncio.to_thread(_file_starts_with_html, source):
                     from bot.utils.host_telemetry import record_download_event
 
@@ -1743,15 +1781,19 @@ async def download(
                         ok=False,
                         mode="authorized" if auth_mode else "yt-dlp",
                         error_category="non_video",
+                        evidence_code="html_payload",
                         extractor=res_ext,
                         stage="verify",
                         duration_ms=max(0.0, (_progress_clock() - verify_t0) * 1000.0),
                         session_state=session_state_label,
                     )
-                    raise RuntimeError(
+                    raise _make_verify_error(
                         "auth_blocked"
                         if auth_mode
-                        else "Server returned an HTML/challenge page instead of a playable video"
+                        else "Server returned an HTML/challenge page instead of a playable video",
+                        category="non_video",
+                        evidence_code="html_payload",
+                        phase="magic_check",
                     )
                 if await asyncio.to_thread(_file_starts_with_image, source):
                     from bot.utils.host_telemetry import record_download_event
@@ -1761,15 +1803,19 @@ async def download(
                         ok=False,
                         mode="authorized" if auth_mode else "yt-dlp",
                         error_category="non_video",
+                        evidence_code="image_payload",
                         extractor=res_ext,
                         stage="verify",
                         duration_ms=max(0.0, (_progress_clock() - verify_t0) * 1000.0),
                         session_state=session_state_label,
                     )
-                    raise RuntimeError(
+                    raise _make_verify_error(
                         "failed"
                         if auth_mode
-                        else "Server returned an image or non-video payload instead of a playable video"
+                        else "Server returned an image or non-video payload instead of a playable video",
+                        category="non_video",
+                        evidence_code="image_payload",
+                        phase="magic_check",
                     )
                 try:
                     profile = await inspect_local_media(source)
@@ -1782,17 +1828,28 @@ async def download(
                         ok=False,
                         mode="authorized" if auth_mode else "yt-dlp",
                         error_category=classified["category"],
+                        evidence_code=classified.get("evidence_code", ""),
                         extractor=res_ext,
                         stage="verify",
                         duration_ms=max(0.0, (_progress_clock() - verify_t0) * 1000.0),
                         session_state=session_state_label,
                     )
-                    raise RuntimeError("failed" if auth_mode else classified["summary"]) from exc
+                    raise _make_verify_error(
+                        "failed" if auth_mode else classified["summary"],
+                        category=classified["category"],
+                        evidence_code=classified.get("evidence_code", "") or "probe_failed",
+                        phase="ffprobe_check",
+                    ) from exc
                 actual_height = profile.get("height", 0) or 0
                 effective_edge = effective_video_short_edge(profile)
                 if quality == "best":
                     if actual_height <= 0:
-                        raise RuntimeError("height" if auth_mode else "Cannot verify video stream dimensions")
+                        raise _make_verify_error(
+                            "height" if auth_mode else "Cannot verify video stream dimensions",
+                            category="non_video",
+                            evidence_code="missing_dimensions",
+                            phase="ffprobe_check",
+                        )
                 elif not 0 < effective_edge <= int(quality):
                     from bot.utils.host_telemetry import record_download_event
 
@@ -1801,12 +1858,18 @@ async def download(
                         ok=False,
                         mode="authorized" if auth_mode else "yt-dlp",
                         error_category="height_cap",
+                        evidence_code="height_cap",
                         extractor=res_ext,
                         stage="verify",
                         duration_ms=max(0.0, (_progress_clock() - verify_t0) * 1000.0),
                         session_state=session_state_label,
                     )
-                    raise RuntimeError("height" if auth_mode else "Cannot verify video within the requested height cap")
+                    raise _make_verify_error(
+                        "height" if auth_mode else "Cannot verify video within the requested height cap",
+                        category="height_cap",
+                        evidence_code="height_cap",
+                        phase="dimension_check",
+                    )
                 verify_ms = max(0.0, (_progress_clock() - verify_t0) * 1000.0)
                 if cancelled():
                     raise asyncio.CancelledError

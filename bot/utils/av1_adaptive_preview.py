@@ -23,6 +23,7 @@ from bot.utils.av1_lossless_stage import (
     MAX_STAGE_BYTES, hd_lossless_stage_argv, hd_stage_decode_hash_argv,
     measured_hd_stage_source, read_stage_hash, verify_hd_stage_hashes,
 )
+from bot.utils.av1_retention_clock import parse_sample_video_packet_bytes
 from bot.utils.av1_shared_scout import (
     _FILTER, _profile_stream_consistent, _shape, direct_source_shape, measured_stage_metadata,
     measured_native720_hevc8_metadata, portrait_aspect_verified,
@@ -651,6 +652,18 @@ async def _sample_witness(path, runner, fps, *, cadence_rate=None, window_offset
         raise RuntimeError("Adaptive AV1 preview sample witness failed") from exc
 
 
+async def _sample_video_packet_bytes(path, runner, fps, *, cadence_rate=None, file_bytes):
+    """Bounded demux-only witness; no decoded frames or packet payload returned."""
+    if sample_cadence(fps, cadence_rate) is None:
+        raise ValueError("Unsupported sample packet cadence")
+    argv = ["ffprobe", "-v", "error", "-threads", "1", "-protocol_whitelist", "file",
+            "-select_streams", "V:0", "-show_packets", "-show_entries", "packet=size",
+            "-of", "json", "-i", str(path)]
+    stdout, _ = await _run_bounded(argv, runner, floor=320, timeout=12.0, max_stdout=131072)
+    return parse_sample_video_packet_bytes(stdout, expected_frames=_SAMPLE_SECONDS * fps,
+                                           file_bytes=file_bytes)
+
+
 async def _full_quality_window(source, reference, candidate, scratch, recipe, runner, *, window_offset=None):
     require_original = (recipe.get("quality_first_native480") is True
                         or recipe.get("quality_first_native720") is True)
@@ -721,7 +734,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
     explicit alternate measured reference, not live settings; the narrowly
     scoped native H.264 trial requires quality-first mode.
     Quality-first is a separate full report: speed is a measured tradeoff,
-    while size, local fidelity, deadlines and memory safety remain mandatory.
+    while file and video-packet size, local fidelity, deadlines and memory
+    safety remain mandatory.
     """
     quality_first = quality_first is True
     grain_trial = grain_trial is True
@@ -764,7 +778,7 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
         report = {"status": status, "reason": reason, "recipe": recipe,
                   "findings": findings, "probe_wall_seconds": time.monotonic() - started,
                   "packet_ordered": packet_ordered, "full": bool(full), "quality_first": quality_first,
-                  "budget_seconds": budget}
+                  "packet_size_required": quality_first, "budget_seconds": budget}
         if discarded_quality_retry is not None and reason not in (
                 "source_changed", "reference_changed", "candidate_changed", "stage_verification"):
             report["discarded_quality_retry"] = discarded_quality_retry
@@ -1234,13 +1248,49 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                                               if original.get("status") == "rejected" else "local_full_quality")
                             if rejected := unprofitable(duration):
                                 return rejected
+                        if quality_first:
+                            # The file-size and full-fidelity gates already passed.
+                            # Check video payload independently: short MKV samples
+                            # can appear smaller solely because of mux overhead.
+                            async def changed_packet_evidence():
+                                if not await source_unchanged():
+                                    return "source_changed"
+                                if changed := await file_io(changed_sample):
+                                    return changed
+                                if not await retry_stage_unchanged():
+                                    return "stage_verification"
+                                return None
+
+                            packet_sizes = []
+                            for media_path, file_size in ((ref, ref_size), (cand, cand_size)):
+                                try:
+                                    packet_sizes.append(await _sample_video_packet_bytes(
+                                        media_path, runner, recipe["fps"], cadence_rate=recipe["cadence_rate"],
+                                        file_bytes=file_size))
+                                except (OSError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
+                                    if changed := await changed_packet_evidence():
+                                        if changed == "source_changed":
+                                            return source_changed_result()
+                                        findings.pop()
+                                        return result("inconclusive", changed)
+                                    if isinstance(exc, ProbeHeadroomError):
+                                        raise
+                                    return result("inconclusive", "sample_packet_unavailable")
+                                if changed := await changed_packet_evidence():
+                                    if changed == "source_changed":
+                                        return source_changed_result()
+                                    findings.pop()
+                                    return result("inconclusive", changed)
+                            row["reference_packet_bytes"], row["candidate_packet_bytes"] = packet_sizes
+                            if packet_sizes[1] > packet_sizes[0]:
+                                return result("rejected", "sample_packet_size")
                         break
         # Positive sampled results cannot establish full-video fidelity. Also charge
         # all disposable probe time, including extraction, metadata and scout.
         conservative = net_projection(duration)
         if quality_first:
             # Distinct report status must never be mistaken for speed-qualified
-            # evidence by a caller. All three full fidelity gates passed.
+            # evidence by a caller. All three fidelity, file and payload gates passed.
             report = result("quality_size_sample_evidence", "quality_size_sample_only")
         else:
             report = result(("full_sample_evidence" if full else "full_evidence_required")
@@ -1290,6 +1340,8 @@ def format_av1_adaptive_preview(report):
         "empty_sample": "A disposable sample was empty.",
         "sample_size": "At least one AV1 sample was larger than the reference.",
         "sample_speed": "At least one AV1 sample was slower than the reference.",
+        "sample_packet_size": "At least one AV1 sample had more video packet bytes despite passing the file-size gate.",
+        "sample_packet_unavailable": "Complete video packet-size evidence was unavailable; compression is unverified.",
         "local_psnr": "At least one local PSNR window lost fidelity.",
         "local_full_quality": "Full sampled fidelity detected a local metric or paired frame loss.",
         "local_original_detail": "Scaled original-source fidelity detected a local metric or paired frame loss.",
@@ -1310,6 +1362,8 @@ def format_av1_adaptive_preview(report):
     ]
     if report.get("quality_first"):
         lines.append("Quality-first: speed and probe cost are reported, not pass conditions. Resource limits still apply.")
+        if report.get("packet_size_required") is True:
+            lines.append("Compression requires both file size and video packet bytes to be no larger in each tested window.")
         lines.append("Known display-color declarations must survive staging and both encodes; unknown source tags remain unverified.")
         if (report.get("recipe") or {}).get("quality_first_native480") is True:
             lines.append("Native 480p trial requires both filtered and original-scale fidelity, plus original-scale full-reference banding; only completed metrics are shown.")
@@ -1378,6 +1432,12 @@ def format_av1_adaptive_preview(report):
                 f"({cand - ref:+,} B; {delta:+.2f}%), "
                 f"encode {float(row['reference_encode_seconds']):.2f}s → {float(row['candidate_encode_seconds']):.2f}s."
             )
+        ref_packet = row.get("reference_packet_bytes")
+        cand_packet = row.get("candidate_packet_bytes")
+        if (type(ref_packet) is int and type(cand_packet) is int
+                and 0 < ref_packet <= ref and 0 < cand_packet <= cand):
+            lines.append(f"Window {int(row['offset'])}s video packet bytes: "
+                         f"{ref_packet:,} → {cand_packet:,} B ({(cand_packet / ref_packet - 1) * 100:+.2f}%).")
         # If the paired scout rejected early, or this was quick-only, the
         # independent full VMAF metrics are absent. Report only the actual
         # finite shared-scout deltas; never imply full fidelity was tested.
@@ -1419,6 +1479,18 @@ def format_av1_adaptive_preview(report):
                         passed += 1
             lines.append(f"Full quality coverage: {passed}/3 passed; {rejected} rejected; "
                          f"{3 - passed - rejected} not completed.")
+            if report.get("packet_size_required") is True:
+                packet_passed = packet_rejected = 0
+                for row in rows:
+                    rp, cp = row.get("reference_packet_bytes"), row.get("candidate_packet_bytes")
+                    if (type(rp) is int and type(cp) is int
+                            and 0 < rp <= row["reference_bytes"] and 0 < cp <= row["candidate_bytes"]):
+                        if cp <= rp:
+                            packet_passed += 1
+                        else:
+                            packet_rejected += 1
+                lines.append(f"Video packet coverage: {packet_passed}/3 passed; {packet_rejected} rejected; "
+                             f"{3 - packet_passed - packet_rejected} not completed.")
     if type(report.get("budget_seconds")) in (int, float):
         lines.append(f"Preview deadline: {float(report['budget_seconds']):g}s, including source profiling and media-tool wait.")
     lines.append(f"Total preview wall time: {float(report.get('probe_wall_seconds', 0)):.1f}s.")

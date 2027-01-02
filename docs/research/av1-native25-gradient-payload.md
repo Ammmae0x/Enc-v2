@@ -68,3 +68,32 @@ are replayed offline by `tests/test_av1_native25_gradient_payload_report.py`.
 No production setting, source policy, encoder selection, or deployment
 was changed. Synthetic negative results demonstrate failure modes, not
 subjective quality across real media, 60fps, HDR, or multi-hour content.
+
+## Follow-up: bounded video-packet gate for quality-first preview
+
+![Independent file, quality, and video payload gates](av1-native25-packet-witness.svg)
+
+The optional quality-first adaptive preview now requires complete video-packet
+evidence **after** the existing file-size and full-fidelity gates pass. The
+reference and candidate each use single-threaded, local-only
+`ffprobe -show_packets -show_entries packet=size`, 128 KiB output cap,
+12 s timeout and the existing 320 MiB probe headroom floor. Each pair is
+checked against the already-proven 4-second decoded sample and unchanged
+source/reference/candidate identity. Incomplete counts, invalid sizes,
+memory denial, or changed samples cannot produce quality-and-size evidence.
+A larger payload rejects the report even if the container is smaller; the
+successful file-size and fidelity results are still reported separately.
+No production selection, quick preview behavior, or preset is changed.
+
+The exact noise fixture was regenerated and both packet probes executed
+with the pinned binary and the new parser. The original MKV and payload
+counts reproduced exactly. Each real demux-only probe took 0.051 s and
+peaked at 30,868 / 30,924 KiB process RSS, respectively; its output was
+4,627 / 4,604 B. The local harness substituted only the memory admission
+runner, so these are not Railway or full-container memory results.
+The original fixture still fails fidelity independently; the controlled
+orchestration regression supplies a fidelity pass to exercise the new
+size rejection independently, not a claim of an actual full-gate false pass.
+
+[Exact measured packet arrays](av1-native25-packet-witness.json) are replayed
+offline, plus negative parser tests and source/candidate-identity tests.

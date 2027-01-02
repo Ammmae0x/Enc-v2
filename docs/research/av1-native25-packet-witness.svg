@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 385" role="img" aria-labelledby="title desc">
+<title id="title">Separate packet-size evidence for quality-first AV1 comparison</title>
+<desc id="desc">Actual noise fixture file and video payload bytes, and bounded demux probe timing. AV1 file is six bytes smaller but payload is 2438 bytes larger; compression gate rejects if other gates pass.</desc>
+<rect width="940" height="385" rx="16" fill="#101827"/>
+<g font-family="Arial,sans-serif" fill="#edf3ff">
+<text x="30" y="41" font-size="23" font-weight="bold">Quality-first AV1: verify video payload, not just MKV size</text>
+<text x="30" y="67" font-size="14" fill="#aabbd5">Actual pinned FFmpeg 720p25 synthetic noise fixture • 100 aligned video packets</text>
+<rect x="30" y="88" width="880" height="134" rx="10" fill="#1e2c40"/>
+<text x="47" y="115" font-size="16" font-weight="bold">File and packet bytes (same four seconds)</text>
+<text x="47" y="152" font-size="15">x265</text>
+<rect x="147" y="135" width="305" height="23" rx="2" fill="#58b5ba"/>
+<rect x="452" y="135" width="177" height="23" fill="#7788a7"/>
+<text x="162" y="152" font-size="14">6,349 video bytes</text><text x="644" y="152" font-size="15">10,030 B file</text>
+<text x="47" y="190" font-size="15">AV1</text>
+<rect x="147" y="173" width="422" height="23" rx="2" fill="#e9a568"/>
+<rect x="569" y="173" width="60" height="23" fill="#7788a7"/>
+<text x="162" y="190" font-size="14">8,787 video bytes</text><text x="644" y="190" font-size="15">10,024 B file</text>
+<g font-size="13">
+<rect x="30" y="240" width="260" height="81" rx="9" fill="#214944"/>
+<text x="45" y="264" font-size="16" font-weight="bold">1 · File size</text><text x="45" y="286">−6 B passes file gate</text><text x="45" y="306">no compression conclusion yet</text>
+<path d="M297 280H322" stroke="#9bb4cf" stroke-width="2"/><path d="M317 273L326 280L317 287" fill="none" stroke="#9bb4cf" stroke-width="2"/>
+<rect x="333" y="240" width="260" height="81" rx="9" fill="#273e5b"/>
+<text x="348" y="264" font-size="16" font-weight="bold">2 · Full quality</text><text x="348" y="286">mandatory; fixture itself fails</text><text x="348" y="306">no extra probe on early reject</text>
+<path d="M600 280H625" stroke="#9bb4cf" stroke-width="2"/><path d="M620 273L629 280L620 287" fill="none" stroke="#9bb4cf" stroke-width="2"/>
+<rect x="636" y="240" width="274" height="81" rx="9" fill="#5b333b"/>
+<text x="651" y="264" font-size="16" font-weight="bold">3 · Packet bytes</text><text x="651" y="286">+2,438 B must reject</text><text x="651" y="306">if fidelity passed</text>
+</g>
+<text x="30" y="347" font-size="14" fill="#aabbd5">Measured demux probes: 0.051 s each • peak RSS 30,868 / 30,924 KiB • output &lt;5 KB.</text>
+<text x="30" y="369" font-size="13" fill="#aabbd5">Local process measurements, not Railway. Gray = container overhead. Never changes active preset.</text>
+</g></svg>

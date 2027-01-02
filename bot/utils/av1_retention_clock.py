@@ -1,7 +1,8 @@
 """Exact rational clocks for the explicitly selected MP4 retention report.
 
-No normal encoding or adaptive-preview behavior changes. The initial MP4
-recipe is qualified only for measured H.264 8-bit 1080p25/30 and native HEVC10 1080p24 sources.
+No normal encoding behavior changes. The MP4 clock recipe is qualified only
+for measured H.264 8-bit 1080p25/30 and native HEVC10 1080p24 sources. The
+bounded packet-byte parser is also used by quality-first MKV previews.
 """
 from __future__ import annotations
 
@@ -135,21 +136,31 @@ async def mp4_clock_witness(path, runner, fps, *, window_offset=None, source_pro
                                    retention_ffv1_10bit_stage=retention_ffv1_10bit_stage)
 
 
-def parse_mp4_packet_bytes(text, *, fps=30, file_bytes, source_profile="h264-8bit"):
-    retention_container("mp4", fps, source_profile)
-    if type(file_bytes) is not int or file_bytes <= 0:
-        raise ValueError("Unqualified MP4 file size")
+def parse_sample_video_packet_bytes(text, *, expected_frames, file_bytes):
+    """Sum bounded, complete video-only packet evidence for a four-second sample.
+
+    The caller independently verifies the decoded sample cadence and identity.
+    Unqualified packet/frame cardinalities are inconclusive, never a size win.
+    """
+    if (type(expected_frames) is not int or not 0 < expected_frames <= 240
+            or type(file_bytes) is not int or file_bytes <= 0):
+        raise ValueError("Unqualified sample packet bounds")
     packets = _probe_json(text).get("packets")
-    if not isinstance(packets, list) or len(packets) != 4 * fps:
-        raise ValueError("Incomplete MP4 packet witness")
+    if not isinstance(packets, list) or len(packets) != expected_frames:
+        raise ValueError("Incomplete sample packet witness")
     try:
         sizes = [_integer(packet["size"]) for packet in packets]
     except (KeyError, TypeError) as exc:
-        raise ValueError("Unqualified MP4 packet witness") from exc
+        raise ValueError("Unqualified sample packet witness") from exc
     total = sum(sizes)
     if any(size <= 0 for size in sizes) or not 0 < total <= file_bytes:
-        raise ValueError("Unqualified MP4 packet bytes")
+        raise ValueError("Unqualified sample packet bytes")
     return total
+
+
+def parse_mp4_packet_bytes(text, *, fps=30, file_bytes, source_profile="h264-8bit"):
+    retention_container("mp4", fps, source_profile)
+    return parse_sample_video_packet_bytes(text, expected_frames=4 * fps, file_bytes=file_bytes)
 
 
 async def mp4_packet_bytes(path, runner, *, fps, file_bytes, source_profile="h264-8bit"):

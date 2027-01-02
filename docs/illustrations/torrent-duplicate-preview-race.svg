@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="410" viewBox="0 0 880 410" role="img" aria-labelledby="title desc">
+  <title id="title">Atomic torrent enqueue deduplication</title>
+  <desc id="desc">Two simulated concurrent previews previously inserted two queue rows. Rechecking under queue lock before any mutation ensures that only one is published.</desc>
+  <rect width="880" height="410" rx="18" fill="#101824"/>
+  <g font-family="system-ui,sans-serif" fill="#eaf0fa">
+    <text x="30" y="40" font-size="25" font-weight="700">Two previews, one durable queue entry</text>
+    <text x="30" y="66" font-size="14" fill="#a9b9ce">Deterministic concurrency reproduction · extracted real enleech2 handler · mocked transport/storage</text>
+    <rect x="30" y="90" width="400" height="277" rx="12" fill="#1c2939"/>
+    <rect x="450" y="90" width="400" height="277" rx="12" fill="#1c2939"/>
+    <text x="50" y="121" font-size="18" font-weight="700" fill="#f7a88f">BEFORE</text>
+    <text x="470" y="121" font-size="18" font-weight="700" fill="#82dfc3">AFTER</text>
+    <g font-size="13" text-anchor="middle">
+      <rect x="50" y="144" width="170" height="44" rx="7" fill="#33455c"/><text x="135" y="171">A: pre-check passes</text>
+      <rect x="240" y="144" width="170" height="44" rx="7" fill="#33455c"/><text x="325" y="171">B: pre-check passes</text>
+      <rect x="470" y="144" width="170" height="44" rx="7" fill="#33455c"/><text x="555" y="171">A: pre-check passes</text>
+      <rect x="660" y="144" width="170" height="44" rx="7" fill="#33455c"/><text x="745" y="171">B: pre-check passes</text>
+      <path d="M135 188v24 M325 188v24 M555 188v24 M745 188v24" stroke="#a9b9ce" stroke-width="2"/>
+      <rect x="50" y="212" width="170" height="44" rx="7" fill="#6e4538"/><text x="135" y="239">A: inserts under lock</text>
+      <rect x="240" y="212" width="170" height="44" rx="7" fill="#6e4538"/><text x="325" y="239">B: inserts under lock</text>
+      <rect x="470" y="212" width="170" height="44" rx="7" fill="#235e52"/><text x="555" y="239">A: checks + inserts</text>
+      <rect x="660" y="212" width="170" height="44" rx="7" fill="#235e52"/><text x="745" y="239">B: sees duplicate</text>
+      <path d="M135 256v24h95 M325 256v24h-95 M555 256v24h95 M745 256v24h-95" stroke="#a9b9ce" stroke-width="2" fill="none"/>
+      <rect x="50" y="292" width="360" height="46" rx="7" fill="#6e4538"/><text x="230" y="320" font-size="17" font-weight="700">2 rows · 2 writes · duplicate</text>
+      <rect x="470" y="292" width="360" height="46" rx="7" fill="#235e52"/><text x="650" y="320" font-size="17" font-weight="700">1 row · 1 write · 1 refusal</text>
+    </g>
+    <text x="30" y="392" font-size="13" fill="#a9b9ce">Same observed outcome for single and bulk batch intake. Real Telegram and production queue untouched.</text>
+  </g>
+</svg>

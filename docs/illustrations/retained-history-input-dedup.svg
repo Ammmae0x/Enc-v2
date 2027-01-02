@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="430" viewBox="0 0 1000 430" role="img" aria-labelledby="title desc">
+  <title id="title">Retained history closes the gap after input receipt eviction</title>
+  <desc id="desc">Controlled example: two receipt entries and four retained history records. Input one remains recognizable within retained history, but input zero is expired and no receipt is fabricated.</desc>
+  <rect width="1000" height="430" rx="18" fill="#101b2b"/>
+  <g font-family="system-ui,sans-serif" fill="#e6edf8">
+    <text x="40" y="48" font-size="27" font-weight="700">Dedup after receipt-ledger eviction</text>
+    <text x="40" y="76" font-size="15" fill="#a9b9ce">Offline fixture: five completed jobs; receipt cap = 2; detail cap = 4</text>
+    <text x="40" y="125" font-weight="700" font-size="17">History details</text>
+    <g font-size="14" font-family="monospace" text-anchor="middle">
+      <rect x="250" y="100" width="125" height="46" rx="8" fill="#302934" stroke="#754d5a" stroke-dasharray="4 3"/>
+      <text x="312" y="127" fill="#d99aa5">input-0</text>
+      <rect x="388" y="100" width="125" height="46" rx="8" fill="#18372e" stroke="#45a582"/><text x="450" y="127">input-1</text>
+      <rect x="526" y="100" width="125" height="46" rx="8" fill="#18372e" stroke="#45a582"/><text x="588" y="127">input-2</text>
+      <rect x="664" y="100" width="125" height="46" rx="8" fill="#18372e" stroke="#45a582"/><text x="726" y="127">input-3</text>
+      <rect x="802" y="100" width="125" height="46" rx="8" fill="#18372e" stroke="#45a582"/><text x="864" y="127">input-4</text>
+      <text x="312" y="163" fill="#d99aa5">expired</text>
+    </g>
+    <text x="40" y="209" font-weight="700" font-size="17">Receipt ledger</text>
+    <rect x="664" y="183" width="125" height="46" rx="8" fill="#21334d" stroke="#6996da"/><text x="726" y="211" font-size="14" font-family="monospace" text-anchor="middle">input-3</text>
+    <rect x="802" y="183" width="125" height="46" rx="8" fill="#21334d" stroke="#6996da"/><text x="864" y="211" font-size="14" font-family="monospace" text-anchor="middle">input-4</text>
+    <path d="M450 146 V240" stroke="#78d8b4" stroke-width="2.5" stroke-dasharray="6 4"/><path d="M444 236 l6 10 6 -10" fill="#78d8b4"/>
+    <rect x="40" y="257" width="433" height="103" rx="12" fill="#382331" stroke="#a95563"/>
+    <text x="60" y="286" font-size="18" font-weight="700" fill="#ffbcc4">BEFORE</text><text x="60" y="313" font-size="15">input-1 is missing from the receipt map</text><text x="60" y="337" font-size="15">and its history row has no exact input ID.</text>
+    <rect x="492" y="257" width="468" height="103" rx="12" fill="#18372e" stroke="#45a582"/>
+    <text x="512" y="286" font-size="18" font-weight="700" fill="#8ce6c3">AFTER</text><text x="512" y="313" font-size="15">input-1 is recognized from retained completed history.</text><text x="512" y="337" font-size="15">No cached delivery receipt is invented.</text>
+    <text x="40" y="397" font-size="15" fill="#a9b9ce">Retention limits remain unchanged · no new map · expired and failed identities are not evidence</text>
+  </g>
+</svg>

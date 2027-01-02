@@ -2687,21 +2687,20 @@ def _run_download(GuardedDL, config, *, auth_guard=None):
             except OSError:
                 continue
             if registry_mod.looks_like_html_or_error_page(head):
-                html_payload = {
-                    "code": "auth_blocked" if authorized_mode else "failed",
-                    "message": (
-                        "auth_blocked"
-                        if authorized_mode
-                        else "Server returned an HTML/challenge page instead of a playable video"
-                    ),
-                    "stage": "verify",
-                }
-                if not authorized_mode and _worker_telemetry.get("extractor"):
-                    html_payload["extractor"] = _worker_telemetry["extractor"]
-                html_timings = _build_worker_stage_timings()
-                if html_timings:
-                    html_payload["stage_timings"] = html_timings
-                emit_event("error", html_payload)
+                if authorized_mode:
+                    emit_event("error", {"code": "auth_blocked", "message": "auth_blocked"})
+                else:
+                    html_payload = {
+                        "code": "failed",
+                        "message": "Server returned an HTML/challenge page instead of a playable video",
+                        "stage": "verify",
+                    }
+                    if _worker_telemetry.get("extractor"):
+                        html_payload["extractor"] = _worker_telemetry["extractor"]
+                    html_timings = _build_worker_stage_timings()
+                    if html_timings:
+                        html_payload["stage_timings"] = html_timings
+                    emit_event("error", html_payload)
                 sys.exit(1)
 
     # Order video streams before audio streams for deterministic parent-side muxing.

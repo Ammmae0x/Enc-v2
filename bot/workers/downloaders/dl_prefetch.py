@@ -622,11 +622,13 @@ class PrefetchManager:
                 "suppressed": reason,
             }
 
-        # 3. Identify the new immediate next pending qid after reorders/edits.
+        # 3. Identify the new immediate next eligible qid after reorders/edits.
         protected = get_protected_qids(q_map, include_slot_zero=False)
         if eff_active is not None:
             protected.add(eff_active)
-        new_next_qid = next((qid for qid in q_map if qid not in protected), None)
+        from bot.workers.auto.transcode_retry import get_next_processable_job
+
+        new_next_qid, _ = get_next_processable_job(q_map, exclude_qids=protected)
 
         cap = self.max_items()
         in_flight_qids = list(self.in_flight.keys())

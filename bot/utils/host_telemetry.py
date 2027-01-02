@@ -39,7 +39,7 @@ _SAFE_LABEL_RE = re.compile(r"[^a-z0-9:._-]+")
 
 _lock = threading.Lock()
 _events: deque[
-    tuple[float, str, bool, float, float, str, str, str, int | None, str, float, str, str]
+    tuple[float, str, bool, float, float, str, str, str, int | None, str, float, str, str, str, str]
 ] = deque(maxlen=MAX_EVENTS)
 
 
@@ -127,6 +127,8 @@ def record_download_event(
     duration_ms: float = 0.0,
     retry_reason: str = "",
     session_state: str = "",
+    evidence_code: str = "",
+    retry_decision: str = "",
 ) -> None:
     """Record one bounded download outcome without storing URLs, tokens, or secrets."""
     norm_host = normalize_host(host)
@@ -143,6 +145,8 @@ def record_download_event(
     eff_retry_reason = _clean_enum_label(retry_reason, max_len=48)
     raw_session = str(session_state or "").strip().lower()
     eff_session_state = raw_session if raw_session in _ALLOWED_SESSION_STATES else ""
+    eff_evidence = "" if eff_ok else _clean_enum_label(evidence_code, max_len=48)
+    eff_retry_decision = _clean_enum_label(retry_decision, max_len=48)
     ts = time.time()
     with _lock:
         _events.append(
@@ -160,6 +164,8 @@ def record_download_event(
                 eff_duration_ms,
                 eff_retry_reason,
                 eff_session_state,
+                eff_evidence,
+                eff_retry_decision,
             )
         )
 
@@ -180,6 +186,8 @@ def get_host_health_snapshot() -> dict[str, Any]:
     global_errors: Counter[str] = Counter()
     global_extractors: Counter[str] = Counter()
     global_statuses: Counter[str] = Counter()
+    global_evidence: Counter[str] = Counter()
+    global_retry_decisions: Counter[str] = Counter()
 
     for (
         ts,
@@ -195,6 +203,8 @@ def get_host_health_snapshot() -> dict[str, Any]:
         duration_ms,
         _retry_reason,
         _session_state,
+        evidence_code,
+        retry_decision,
     ) in snapshot:
         if stage:
             st = stage_stats.get(stage)
@@ -211,6 +221,10 @@ def get_host_health_snapshot() -> dict[str, Any]:
             global_extractors[extractor] += 1
         if http_status is not None:
             global_statuses[str(http_status)] += 1
+        if evidence_code:
+            global_evidence[evidence_code] += 1
+        if retry_decision:
+            global_retry_decisions[retry_decision] += 1
 
         row = buckets.get(host)
         if row is None:
@@ -302,6 +316,8 @@ def get_host_health_snapshot() -> dict[str, Any]:
         },
         "stage_summary": stage_summary,
         "error_category_counts": dict(sorted(global_errors.items(), key=lambda kv: (-kv[1], kv[0]))[:10]),
+        "evidence_code_counts": dict(sorted(global_evidence.items(), key=lambda kv: (-kv[1], kv[0]))[:10]),
+        "retry_decision_counts": dict(sorted(global_retry_decisions.items(), key=lambda kv: (-kv[1], kv[0]))[:10]),
         "extractor_counts": dict(sorted(global_extractors.items(), key=lambda kv: (-kv[1], kv[0]))[:10]),
         "http_status_counts": dict(sorted(global_statuses.items(), key=lambda kv: (-kv[1], kv[0]))[:10]),
         "hosts": hosts,

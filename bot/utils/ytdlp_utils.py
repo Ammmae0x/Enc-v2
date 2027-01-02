@@ -610,27 +610,78 @@ def _log_worker_failure(
     error_box: dict[str, Any],
     *,
     authorized_mode: bool = False,
+    origin: str = "",
+    stage: str = "",
+    retry_decision: str = "none",
+    elapsed_ms: float | None = None,
 ) -> dict[str, str]:
+    from bot.utils.download_errors import (
+        clean_http_status,
+        opaque_origin_id,
+        sanitize_elapsed_ms,
+        sanitize_retry_decision,
+        sanitize_stage,
+    )
+
+    eff_stage = sanitize_stage(stage or error_box.get("stage")) or "unknown"
+    eff_retry = sanitize_retry_decision(retry_decision) or "none"
+    eff_ms = sanitize_elapsed_ms(elapsed_ms if elapsed_ms is not None else error_box.get("elapsed_ms"))
+    ms_label = f"{eff_ms:.0f}" if eff_ms is not None else "none"
+    oid = opaque_origin_id(origin)
     if authorized_mode:
         code = error_box.get("code")
         if not isinstance(code, str) or code not in _AUTHORIZED_ERROR_CODES:
             code = "failed"
-        LOGS.error("[ytdlp] %s authorized worker failed rc=%s code=%s", operation, rc, code)
+        LOGS.error(
+            "[ytdlp] %s authorized worker failed rc=%s code=%s origin_id=%s stage=%s retry_decision=%s elapsed_ms=%s",
+            operation,
+            rc,
+            code,
+            oid,
+            eff_stage,
+            eff_retry,
+            ms_label,
+        )
         return {"category": code, "summary": code}
     # Classify only real worker evidence; injecting generic remediation text
     # such as "height cap" before classification produces a false root cause.
-    # The classification category is a fixed stdlib registry label, never
-    # provider text, a URL, a cookie, or the raw fallback summary.
+    # Only fixed enums, nullable HTTP status, sanitized extractor, canonical
+    # public origin (never URL/query/credentials/filename), stage, retry decision,
+    # and elapsed timing enter logs.
+    raw_status = clean_http_status(error_box.get("http_status"))
     classified = media_registry.classify_media_error(
         str(error_box.get("message") or ""),
         str(error_box.get("detail") or ""),
         str(error_box.get("code") or ""),
-        http_status=error_box.get("http_status"),
+        http_status=raw_status,
     )
     code = error_box.get("code")
     if not isinstance(code, str) or code not in _WORKER_ERROR_CODES:
         code = "unknown"
-    LOGS.error("[ytdlp] %s worker failed rc=%s code=%s category=%s", operation, rc, code, classified["category"])
+    ext_label = _sanitize_extractor_label(error_box.get("extractor")) or "unknown"
+    pub_origin = "unknown"
+    if origin:
+        parsed_o = urlsplit(str(origin))
+        if parsed_o.scheme.lower() in ("http", "https") and parsed_o.hostname:
+            pub_origin = f"{parsed_o.scheme.lower()}://{parsed_o.hostname.lower().removeprefix('www.')}"
+        else:
+            pub_origin = _sanitize_extractor_label(origin) or "unknown"
+    LOGS.error(
+        "[ytdlp] %s worker failed rc=%s code=%s category=%s evidence=%s http_status=%s "
+        "extractor=%s origin=%s origin_id=%s stage=%s retry_decision=%s elapsed_ms=%s",
+        operation,
+        rc,
+        code,
+        classified["category"],
+        classified.get("evidence_code") or "unclassified",
+        str(raw_status) if raw_status is not None else "none",
+        ext_label,
+        pub_origin,
+        oid,
+        eff_stage,
+        eff_retry,
+        ms_label,
+    )
     return classified
 
 
@@ -652,8 +703,17 @@ def _sanitize_stage_timings(raw: Any) -> dict[str, float]:
     return out
 
 
-def _public_worker_error(classified: dict[str, str], error_box: dict[str, Any]) -> RuntimeError:
+def _public_worker_error(
+    classified: dict[str, str],
+    error_box: dict[str, Any],
+    *,
+    stage: str = "",
+    elapsed_ms: float | None = None,
+    retry_decision: str = "",
+) -> RuntimeError:
     """Carry a logged source-access denial without losing status/retry headers."""
+    from bot.utils.download_errors import sanitize_elapsed_ms, sanitize_retry_decision, sanitize_stage
+
     error_type = (
         ReportedSourceAccessFailure
         if classified["category"] in REPORTED_SOURCE_ACCESS_CATEGORIES
@@ -681,6 +741,15 @@ def _public_worker_error(classified: dict[str, str], error_box: dict[str, Any]) 
     timings = _sanitize_stage_timings(error_box.get("stage_timings"))
     if timings:
         error.stage_timings = timings
+    eff_stage = sanitize_stage(stage or error_box.get("stage"))
+    if eff_stage:
+        error.stage = eff_stage
+    eff_ms = sanitize_elapsed_ms(elapsed_ms if elapsed_ms is not None else error_box.get("elapsed_ms"))
+    if eff_ms is not None:
+        error.elapsed_ms = eff_ms
+    eff_retry = sanitize_retry_decision(retry_decision)
+    if eff_retry:
+        error.retry_decision = eff_retry
     try:
         import yt_dlp.version
 
@@ -1065,13 +1134,28 @@ async def extract_collection(
                         cancelled=cancelled,
                     )
                 classified = (
-                    _log_worker_failure("extract", rc, error_box, authorized_mode=True)
+                    _log_worker_failure(
+                        "extract",
+                        rc,
+                        error_box,
+                        authorized_mode=True,
+                        origin=clean_url,
+                        stage="resolve",
+                        retry_decision="park_auth_policy",
+                    )
                     if auth_mode
-                    else _log_worker_failure("extract", rc, error_box)
+                    else _log_worker_failure(
+                        "extract",
+                        rc,
+                        error_box,
+                        origin=clean_url,
+                        stage="resolve",
+                        retry_decision="none",
+                    )
                 )
                 if auth_mode:
                     raise RuntimeError(classified["category"])
-                raise _public_worker_error(classified, error_box)
+                raise _public_worker_error(classified, error_box, stage="resolve")
             item_batches.extend(result_box.get("items") or ())
             items = _sanitize_extracted_items(item_batches)
             if not items:
@@ -1497,14 +1581,36 @@ async def download(
                         raise RuntimeError("failed" if auth_mode else f"Download stalled ({stall_reason})")
                     rc = await reader
                     if rc:
+                        attempt_ms = max(0.0, (_progress_clock() - t0) * 1000.0)
+                        will_token_retry = (not auth_mode and attempt == 0 and _is_retryable_token_error(error_box))
+                        err_stage_hint = str(error_box.get("stage") or "download")
+                        retry_dec = "token_retry" if will_token_retry else "terminal_candidate"
                         classified = (
-                            _log_worker_failure("download", rc, error_box, authorized_mode=True)
+                            _log_worker_failure(
+                                "download",
+                                rc,
+                                error_box,
+                                authorized_mode=True,
+                                origin=url,
+                                stage=err_stage_hint,
+                                retry_decision="park_auth_policy" if auth_mode else retry_dec,
+                                elapsed_ms=attempt_ms,
+                            )
                             if auth_mode
-                            else _log_worker_failure("download", rc, error_box)
+                            else _log_worker_failure(
+                                "download",
+                                rc,
+                                error_box,
+                                origin=url,
+                                stage=err_stage_hint,
+                                retry_decision=retry_dec,
+                                elapsed_ms=attempt_ms,
+                            )
                         )
                         err_ext = "" if auth_mode else _sanitize_extractor_label(error_box.get("extractor"))
                         err_status = error_box.get("http_status")
-                        if not auth_mode and attempt == 0 and _is_retryable_token_error(error_box):
+                        err_ev = classified.get("evidence_code") or ""
+                        if will_token_retry:
                             from bot.utils.host_telemetry import record_download_event
 
                             record_download_event(
@@ -1512,11 +1618,13 @@ async def download(
                                 ok=False,
                                 mode="yt-dlp",
                                 error_category=classified["category"],
+                                evidence_code=err_ev,
                                 extractor=err_ext,
                                 http_status=err_status,
                                 stage="backoff",
-                                duration_ms=max(0.0, (_progress_clock() - t0) * 1000.0),
+                                duration_ms=attempt_ms,
                                 retry_reason="expired_token_retry",
+                                retry_decision="token_retry",
                                 session_state=session_state_label,
                             )
                             LOGS.warning("[ytdlp] expired CDN token suspected host=%s; retrying with fresh extraction", host)
@@ -1528,15 +1636,23 @@ async def download(
                             ok=False,
                             mode="authorized" if auth_mode else "yt-dlp",
                             error_category=classified["category"],
+                            evidence_code=err_ev,
                             extractor=err_ext,
                             http_status=err_status,
-                            stage="download",
-                            duration_ms=max(0.0, (_progress_clock() - t0) * 1000.0),
+                            stage=err_stage_hint,
+                            duration_ms=attempt_ms,
+                            retry_decision="park_auth_policy" if auth_mode else retry_dec,
                             session_state=session_state_label,
                         )
                         if auth_mode:
                             raise RuntimeError(classified["category"])
-                        raise _public_worker_error(classified, error_box)
+                        raise _public_worker_error(
+                            classified,
+                            error_box,
+                            stage=err_stage_hint,
+                            elapsed_ms=attempt_ms,
+                            retry_decision=retry_dec,
+                        )
                 await _guard(folder, reserve)
                 res_ext = "" if auth_mode else _sanitize_extractor_label(result_box.get("extractor"))
                 worker_timings = _sanitize_stage_timings(result_box.get("stage_timings"))

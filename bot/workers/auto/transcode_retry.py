@@ -527,6 +527,64 @@ def download_retry_scope(
     return "job"
 
 
+def _copy_diagnostic_fields(src: dict[str, Any], dst: dict[str, Any]) -> None:
+    from bot.utils.download_errors import (
+        canonical_diagnostic_code,
+        opaque_origin_id,
+        sanitize_elapsed_ms,
+        sanitize_retry_decision,
+        sanitize_stage,
+    )
+
+    qmeta = src.get("queue_meta")
+    is_auth = isinstance(qmeta, dict) and qmeta.get("source_auth_required") is True
+    err_cat = str(src.get("error_category") or "").strip().lower()
+    if err_cat and "://" not in err_cat and "?" not in err_cat:
+        dst["error_category"] = err_cat[:48]
+        dst["diagnostic_code"] = canonical_diagnostic_code(err_cat)
+    clean_status = _clean_http_status(src.get("http_status"))
+    if clean_status is not None:
+        dst["http_status"] = clean_status
+    ev_code = str(src.get("evidence_code") or "").strip().lower()
+    if ev_code and "://" not in ev_code and "?" not in ev_code:
+        dst["evidence_code"] = ev_code[:48]
+    if not is_auth:
+        ext = str(src.get("extractor") or "").strip().lower()
+        if ext and "://" not in ext and "?" not in ext and "/" not in ext:
+            dst["extractor"] = ext[:48]
+        origin = str(src.get("canonical_origin") or "").strip().lower()
+        if origin and (origin == "authorized-source" or origin.startswith(("https://", "http://"))):
+            dst["canonical_origin"] = origin[:160]
+    else:
+        dst["canonical_origin"] = "authorized-source"
+    ver = str(src.get("ytdlp_version") or "").strip()
+    if ver and "://" not in ver and "?" not in ver:
+        dst["ytdlp_version"] = ver[:32]
+    stage = sanitize_stage(src.get("stage"))
+    if stage:
+        dst["stage"] = stage
+    rdec = sanitize_retry_decision(src.get("retry_decision"))
+    if rdec:
+        dst["retry_decision"] = rdec
+    ems = sanitize_elapsed_ms(src.get("elapsed_ms"))
+    if ems is not None:
+        dst["elapsed_ms"] = ems
+    raw_timings = src.get("stage_timings")
+    if isinstance(raw_timings, dict):
+        clean_t = {}
+        for tk in ("preflight_ms", "resolve_ms", "download_ms", "merge_ms", "verify_ms"):
+            tv = sanitize_elapsed_ms(raw_timings.get(tk))
+            if tv is not None:
+                clean_t[tk] = tv
+        if clean_t:
+            dst["stage_timings"] = clean_t
+    raw_oid = str(src.get("origin_id") or "").strip().lower()
+    if raw_oid.startswith("origin:") and len(raw_oid) <= 24 and "://" not in raw_oid:
+        dst["origin_id"] = raw_oid
+    elif dst.get("canonical_origin"):
+        dst["origin_id"] = opaque_origin_id(dst["canonical_origin"])
+
+
 def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:
     from . import transcode as facade
 
@@ -564,15 +622,7 @@ def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:
         "job_entry": ser_entry,
         "queue_meta": ser_meta,
     }
-    err_cat = str(item.get("error_category") or "").strip().lower()
-    if err_cat and "://" not in err_cat and "?" not in err_cat:
-        out["error_category"] = err_cat[:48]
-    clean_status = _clean_http_status(item.get("http_status"))
-    if clean_status is not None:
-        out["http_status"] = clean_status
-    ev_code = str(item.get("evidence_code") or "").strip().lower()
-    if ev_code and "://" not in ev_code and "?" not in ev_code:
-        out["evidence_code"] = ev_code[:48]
+    _copy_diagnostic_fields(item, out)
     return out
 
 
@@ -615,15 +665,7 @@ def _deserialize_failed_job_record(raw: dict[str, Any]) -> dict[str, Any]:
         if isinstance(raw.get("queue_meta"), dict)
         else None,
     }
-    err_cat = str(raw.get("error_category") or "").strip().lower()
-    if err_cat and "://" not in err_cat and "?" not in err_cat:
-        out["error_category"] = err_cat[:48]
-    clean_status = _clean_http_status(raw.get("http_status"))
-    if clean_status is not None:
-        out["http_status"] = clean_status
-    ev_code = str(raw.get("evidence_code") or "").strip().lower()
-    if ev_code and "://" not in ev_code and "?" not in ev_code:
-        out["evidence_code"] = ev_code[:48]
+    _copy_diagnostic_fields(raw, out)
     return out
 
 
@@ -941,6 +983,10 @@ def _record_failed_job(
     http_status: int | None = None,
     extractor: str | None = None,
     ytdlp_version: str | None = None,
+    stage: str | None = None,
+    retry_decision: str | None = None,
+    elapsed_ms: float | None = None,
+    stage_timings: dict[str, Any] | None = None,
     notices=(),
     _callbacks=None,
 ) -> dict | None:
@@ -985,9 +1031,17 @@ def _record_failed_job(
     except Exception:
         meta_snap = None
 
-    from bot.utils.download_errors import canonical_origin_from_record
+    from bot.utils.download_errors import (
+        canonical_diagnostic_code,
+        canonical_origin_from_record,
+        opaque_origin_id,
+        sanitize_elapsed_ms,
+        sanitize_retry_decision,
+        sanitize_stage,
+    )
     from bot.utils.media_registry import classify_media_error
 
+    is_auth_rec = isinstance(meta_snap, dict) and meta_snap.get("source_auth_required") is True
     clean_status = _clean_http_status(http_status)
     clean_ev = ""
     if isinstance(evidence_code, str):
@@ -1007,7 +1061,7 @@ def _record_failed_job(
     if recovery in ("permanent_source_gone", "auth_or_policy", "session_expired"):
         is_trans = False
     clean_ext = ""
-    if isinstance(extractor, str):
+    if not is_auth_rec and isinstance(extractor, str):
         cand_ext = extractor.strip().lower()
         if cand_ext and "://" not in cand_ext and "?" not in cand_ext and "/" not in cand_ext:
             clean_ext = cand_ext[:48]
@@ -1044,6 +1098,7 @@ def _record_failed_job(
     }
     if media_cat:
         failure["error_category"] = media_cat
+        failure["diagnostic_code"] = canonical_diagnostic_code(media_cat)
     if clean_ev:
         failure["evidence_code"] = clean_ev
     if clean_status is not None:
@@ -1052,9 +1107,38 @@ def _record_failed_job(
         failure["extractor"] = clean_ext
     if ytdlp_ver:
         failure["ytdlp_version"] = ytdlp_ver
-    origin = canonical_origin_from_record(failure)
-    if origin != "unknown":
-        failure["canonical_origin"] = origin
+    clean_stage = sanitize_stage(stage)
+    if clean_stage:
+        failure["stage"] = clean_stage
+    clean_rdec = sanitize_retry_decision(retry_decision)
+    if clean_rdec:
+        failure["retry_decision"] = clean_rdec
+    clean_ems = sanitize_elapsed_ms(elapsed_ms)
+    if clean_ems is not None:
+        failure["elapsed_ms"] = clean_ems
+    if isinstance(stage_timings, dict):
+        clean_t = {}
+        for tk in ("preflight_ms", "resolve_ms", "download_ms", "merge_ms", "verify_ms"):
+            tv = sanitize_elapsed_ms(stage_timings.get(tk))
+            if tv is not None:
+                clean_t[tk] = tv
+        if clean_t:
+            failure["stage_timings"] = clean_t
+    if is_auth_rec:
+        raw_auth_url = ""
+        try:
+            src_info = snapshot[2][4]
+            if isinstance(src_info, (list, tuple)) and len(src_info) >= 2 and isinstance(src_info[1], str):
+                raw_auth_url = src_info[1]
+        except (TypeError, IndexError):
+            raw_auth_url = ""
+        failure["canonical_origin"] = "authorized-source"
+        failure["origin_id"] = opaque_origin_id(raw_auth_url or "authorized-source")
+    else:
+        origin = canonical_origin_from_record(failure)
+        if origin != "unknown":
+            failure["canonical_origin"] = origin
+            failure["origin_id"] = opaque_origin_id(origin)
     # Persist and emit the same proven source-access category as the UI.
     # Do not infer site authentication from generic Telegram errors.
     if is_source_access_blocked(failure):

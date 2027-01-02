@@ -168,8 +168,8 @@ def _validate_sample_duration(payload, stream, expected, *, require_video_durati
     """Do not extrapolate known incomplete samples using the intended length.
 
     Matroska frequently lacks stream.duration. Its container duration is
-    video-specific only with one stream. A mixed container can demonstrate
-    a short total interval but cannot prove full video coverage by itself.
+    video-specific only with one stream. Return False when mixed-container
+    metadata cannot prove video coverage (a packet witness is then needed).
     """
     tolerance = max(0.1, min(0.25, expected * 0.05))
     fmt = payload.get("format")
@@ -181,10 +181,54 @@ def _validate_sample_duration(payload, stream, expected, *, require_video_durati
     if video_duration is not None:
         if abs(video_duration - expected) > tolerance:
             raise RuntimeError("AV1 sample duration differs from the requested interval")
+        return True
     elif container_duration is not None and container_duration + tolerance < expected:
         raise RuntimeError("AV1 sample duration is shorter than the requested interval")
     elif require_video_duration:
         raise RuntimeError("AV1 sample has no verified video duration")
+    return False
+
+
+def _validate_packet_coverage(stdout, expected):
+    """Check video packet span when mixed-container duration is inconclusive.
+
+    This is a demux-only extent witness, not a full decoding or gap scan.
+    Presentation timestamps may arrive out of order.
+    """
+    import json
+    import math
+
+    try:
+        packets = json.loads(stdout, object_pairs_hook=_unique_validation_fields)["packets"]
+        if not isinstance(packets, list) or not packets:
+            raise ValueError("Missing video packets")
+        first = math.inf
+        last = -math.inf
+        for packet in packets:
+            raw_pts = packet["pts_time"]
+            if type(raw_pts) not in (str, int, float) or (isinstance(raw_pts, str) and len(raw_pts) > 32):
+                raise ValueError("Invalid video timestamp")
+            pts = float(raw_pts)
+            if not math.isfinite(pts):
+                raise ValueError("Invalid video timestamp")
+            raw_duration = packet.get("duration_time")
+            if raw_duration is None or raw_duration == "N/A":
+                duration = 0.0
+            elif type(raw_duration) in (str, int, float) and (
+                not isinstance(raw_duration, str) or len(raw_duration) <= 32
+            ):
+                duration = float(raw_duration)
+            else:
+                raise ValueError("Invalid video packet duration")
+            if duration < 0 or not math.isfinite(pts + duration):
+                raise ValueError("Invalid video packet duration")
+            first = min(first, pts)
+            last = max(last, pts + duration)
+        tolerance = max(0.1, min(0.25, expected * 0.05))
+        if abs((last - first) - expected) > tolerance:
+            raise ValueError("Video packet span differs from sample interval")
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+        raise RuntimeError("AV1 sample has no verified video packet duration") from exc
 
 
 async def validate_av1_probe_output(path, runner, *, expected_duration=None, require_video_duration=False):
@@ -193,7 +237,8 @@ async def validate_av1_probe_output(path, runner, *, expected_duration=None, req
     A successful encoder/metadata probe can still describe a malformed
     AV1 temporal unit. Only the first 32 video packets are decoded; when
     requested, duration metadata also rejects an incomplete sample interval.
-    This is not a full-file quality or corruption scan.
+    Mixed samples lacking video duration get a bounded demux-only packet
+    extent witness. This is not a full-file quality or corruption scan.
     """
     import json
 
@@ -207,13 +252,17 @@ async def validate_av1_probe_output(path, runner, *, expected_duration=None, req
     from bot.utils.probe_memory import run_watched_probe
     from bot.utils.telemetry import read_container_memory, require_encode_probe_headroom
 
-    memory = await file_io(read_container_memory, require_explicit_limit=True, cache_ttl_s=0.0)
-    if is_small_av1_cgroup(memory):
-        available = small_cgroup_av1_headroom(memory)
-        if available is None or available < 256 * _MIB:
-            raise RuntimeError("Insufficient headroom for AV1 sample validation")
-    else:
-        require_encode_probe_headroom(memory, 128)
+    async def validation_memory():
+        memory = await file_io(read_container_memory, require_explicit_limit=True, cache_ttl_s=0.0)
+        if is_small_av1_cgroup(memory):
+            available = small_cgroup_av1_headroom(memory)
+            if available is None or available < 256 * _MIB:
+                raise RuntimeError("Insufficient headroom for AV1 sample validation")
+        else:
+            require_encode_probe_headroom(memory, 128)
+        return memory
+
+    memory = await validation_memory()
     argv = [
         "ffprobe", "-v", "error", "-threads", "1",
         "-protocol_whitelist", "file", "-select_streams", "V:0",
@@ -247,7 +296,32 @@ async def validate_av1_probe_output(path, runner, *, expected_duration=None, req
     except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise RuntimeError("AV1 sample has no verified decoded picture") from exc
     if expected_duration is not None:
-        _validate_sample_duration(payload, stream, float(expected_duration),
-                                  require_video_duration=require_video_duration)
+        duration_verified = _validate_sample_duration(
+            payload, stream, float(expected_duration),
+            require_video_duration=require_video_duration,
+        )
+        if not duration_verified:
+            # Adaptive CRF uses short mixed AV1 samples, often Matroska
+            # without a video stream duration. Longer audio can conceal
+            # incomplete video. Demux bounded packet timestamps, without
+            # allocating decoding surfaces for the complete sample.
+            packet_argv = [
+                "ffprobe", "-v", "error", "-threads", "1",
+                "-protocol_whitelist", "file", "-select_streams", "V:0",
+                "-show_packets", "-show_entries", "packet=pts_time,duration_time",
+                "-of", "json", "-i", str(path),
+            ]
+
+            async def packet_operation():
+                return await runner(packet_argv, timeout=10.0, max_stdout=131072, max_stderr=4096)
+
+            memory = await validation_memory()
+            rc, stdout, stderr = await run_watched_probe(
+                packet_operation, memory=memory, read_memory=read_container_memory,
+                stage="av1_sample_packet_coverage", strict_av1_cgroup=is_small_av1_cgroup(memory),
+            )
+            if rc or not isinstance(stderr, str) or stderr.strip():
+                raise RuntimeError("AV1 sample packet duration probe failed")
+            _validate_packet_coverage(stdout, float(expected_duration))
 
 

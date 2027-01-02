@@ -97,7 +97,6 @@ async def test_sample_validation_preserves_positive_ascii_or_integer_counts(monk
     ("4.850000", "4.850000", 1, True, True),  # bounded mux/frame rounding
     ("5.500000", "5.500000", 1, True, False),  # oversized interval biases prediction
     (None, "5.000000", 2, True, False),  # mixed duration does not prove video coverage
-    (None, "5.000000", 2, False, True),  # existing mixed-container witness, no stronger claim
     ("NaN", "N/A", 1, True, False),
     (True, "N/A", 1, True, False),
 ])
@@ -115,3 +114,57 @@ async def test_sample_duration_guard(monkeypatch, stream_duration, format_durati
     argv, = run.call_args.args
     assert argv[argv.index("-read_intervals") + 1] == "%+#32"
     assert argv[argv.index("-show_entries") + 1] == "stream=codec_name,nb_read_frames,duration:format=duration,nb_streams"
+
+
+def _packets(*rows):
+    return json.dumps({"packets": [
+        {"pts_time": pts, "duration_time": dur} for pts, dur in rows
+    ]})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("packets,passes", [
+    (_packets(("0", "0.033"), ("4.967", "0.033"), ("1", "0.033")), True),
+    (_packets(("0", "0.033"), ("0.967", "0.033")), False),
+    (_packets(("0", "0.033"), ("5.4", "0.033")), False),
+    (_packets(("0", "N/A"), ("4.967", "N/A")), True),
+    (_packets(("0", "0"), ("4.967", 0)), True),
+    (_packets(("0", "0.033"), ("NaN", "0.033")), False),
+    (_packets(("0", "0.033"), ("4.967", "-0.033")), False),
+    (_packets(("0", "0.033"), ("4.967", True)), False),
+    (_packets(), False),
+    ('{"packets":[{"pts_time":"0","pts_time":"5"}]}', False),
+    ('{"packets":[', False),
+])
+async def test_mixed_sample_requires_video_packet_extent(monkeypatch, packets, passes):
+    monkeypatch.setattr(telemetry, "read_container_memory", lambda **_: _memory())
+    metadata = json.dumps({"streams": [{"codec_name": "av1", "nb_read_frames": "30"}],
+                           "format": {"nb_streams": 2, "duration": "5.008"}})
+    run = AsyncMock(side_effect=[(0, metadata, ""), (0, packets, "")])
+    if passes:
+        await validate_av1_probe_output("mixed.mkv", run, expected_duration=5)
+    else:
+        with pytest.raises(RuntimeError, match="AV1 sample.*packet duration"):
+            await validate_av1_probe_output("mixed.mkv", run, expected_duration=5)
+    assert run.await_count == 2
+    argv = run.call_args.args[0]
+    assert "-show_packets" in argv and "-count_frames" not in argv
+    assert argv[argv.index("-select_streams") + 1] == "V:0"
+    assert run.call_args.kwargs == {"timeout": 10.0, "max_stdout": 131072, "max_stderr": 4096}
+
+
+@pytest.mark.asyncio
+async def test_mixed_sample_packet_probe_refuses_fresh_pressure(monkeypatch):
+    mem = _memory()
+    monkeypatch.setattr(telemetry, "read_container_memory", lambda **_: mem.copy())
+    metadata = json.dumps({"streams": [{"codec_name": "av1", "nb_read_frames": "30"}],
+                           "format": {"nb_streams": 2, "duration": "5.008"}})
+
+    async def runner(*args, **kwargs):
+        mem.update(_memory(255))
+        return 0, metadata, ""
+
+    run = AsyncMock(side_effect=runner)
+    with pytest.raises(RuntimeError):
+        await validate_av1_probe_output("mixed.mkv", run, expected_duration=5)
+    run.assert_awaited_once()

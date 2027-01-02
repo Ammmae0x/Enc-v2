@@ -355,6 +355,18 @@ async def upload_to_turbo_direct(
                         )
                     is_retryable_status = status in (408, 429) or status >= 500
                     if is_retryable_status:
+                        if status != 429 and progress.sent:
+                            LOGS.warning(
+                                "[turbo] Ambiguous HTTP error (%s) after complete upload send; skipping retry",
+                                status,
+                            )
+                            return TurboUploadResult(
+                                state="FAILED",
+                                http_status=status,
+                                error=f"HTTP {status}",
+                                retryable=False,
+                                receipt_unconfirmed=True,
+                            )
                         LOGS.warning("[turbo] Retryable HTTP error (%s), attempt %s/%s", status, attempt, _MAX_RETRIES)
                         if attempt == _MAX_RETRIES and not _is_cancelled():
                             return TurboUploadResult(

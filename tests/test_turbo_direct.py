@@ -345,6 +345,77 @@ async def test_turbo_direct_upload_4xx_rejected(start_server, temp_video_file):
 
 @pytest.mark.asyncio
 async def test_turbo_direct_upload_retry_on_5xx(start_server, temp_video_file):
+    """Early 500 before the full request body finishes sending remains retryable."""
+    import asyncio as _asyncio
+    import aiofiles as _aiofiles
+
+    app = web.Application()
+    attempts = 0
+    early_500_sent = _asyncio.Event()
+    orig_open = _aiofiles.open
+
+    def _gated_open(*args, **kwargs):
+        ctx = orig_open(*args, **kwargs)
+        reads = 0
+
+        class _Gate:
+            async def __aenter__(self):
+                fh = await ctx.__aenter__()
+
+                class _FH:
+                    async def read(self, n=-1):
+                        nonlocal reads
+                        reads += 1
+                        if attempts == 1 and reads == 2:
+                            await _asyncio.wait_for(early_500_sent.wait(), timeout=5.0)
+                        return await fh.read(n)
+
+                return _FH()
+
+            async def __aexit__(self, *a):
+                return await ctx.__aexit__(*a)
+
+        return _Gate()
+
+    async def handle_server(request):
+        return web.json_response({
+            "result": f"https://{request.host}/upload_receiver",
+        })
+
+    async def handle_upload(request):
+        nonlocal attempts
+        attempts += 1
+        if attempts < 2:
+            early_500_sent.set()
+            return web.Response(text="Server Error", status=500)
+        await request.read()
+        return web.json_response({
+            "videoID": "retry_success_code",
+            "title": "video.mp4",
+        })
+
+    app.router.add_get("/uploadserver", handle_server)
+    app.router.add_post("/upload_receiver", handle_upload)
+    base_url = await start_server(app)
+
+    with patch.object(conf, "TURBO_API_KEY", "test_turbo_key"), \
+         patch("bot.workers.uploaders.turbo._CHUNK_SIZE", 512), \
+         patch("bot.workers.uploaders.turbo.aiofiles.open", side_effect=_gated_open), \
+         patch("asyncio.sleep", new_callable=AsyncMock):
+        res = await upload_to_turbo_direct(
+            filepath=temp_video_file,
+            api_base=base_url,
+        )
+        assert res.success is True
+        assert res.video_id == "retry_success_code"
+        assert attempts == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [408, 500, 502, 503, 504])
+async def test_turbo_ambiguous_http_after_complete_send_never_retries(
+    start_server, temp_video_file, status
+):
     app = web.Application()
     attempts = 0
 
@@ -356,12 +427,9 @@ async def test_turbo_direct_upload_retry_on_5xx(start_server, temp_video_file):
     async def handle_upload(request):
         nonlocal attempts
         attempts += 1
-        if attempts < 2:
-            return web.Response(text="Server Error", status=500)
-        return web.json_response({
-            "videoID": "retry_success_code",
-            "title": "video.mp4",
-        })
+        received = await request.read()
+        assert b"SAMPLE_VIDEO_DATA_FOR_TURBO" in received
+        return web.Response(text="Upstream Error", status=status)
 
     app.router.add_get("/uploadserver", handle_server)
     app.router.add_post("/upload_receiver", handle_upload)
@@ -373,9 +441,46 @@ async def test_turbo_direct_upload_retry_on_5xx(start_server, temp_video_file):
             filepath=temp_video_file,
             api_base=base_url,
         )
-        assert res.success is True
-        assert res.video_id == "retry_success_code"
-        assert attempts == 2
+    assert res.success is False
+    assert res.state == "FAILED"
+    assert res.retryable is False
+    assert res.receipt_unconfirmed is True
+    assert res.http_status == status
+    assert attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_turbo_429_after_complete_send_still_retries(start_server, temp_video_file):
+    app = web.Application()
+    attempts = 0
+
+    async def handle_server(request):
+        return web.json_response({
+            "result": f"https://{request.host}/upload_receiver",
+        })
+
+    async def handle_upload(request):
+        nonlocal attempts
+        attempts += 1
+        await request.read()
+        if attempts == 1:
+            return web.Response(text="Rate limited", status=429, headers={"Retry-After": "1"})
+        return web.json_response({"videoID": "turbo_429_ok", "title": "video.mp4"})
+
+    app.router.add_get("/uploadserver", handle_server)
+    app.router.add_post("/upload_receiver", handle_upload)
+    base_url = await start_server(app)
+
+    with patch.object(conf, "TURBO_API_KEY", "test_turbo_key"), \
+         patch("asyncio.sleep", new_callable=AsyncMock) as sleep_mock:
+        res = await upload_to_turbo_direct(
+            filepath=temp_video_file,
+            api_base=base_url,
+        )
+    assert res.success is True
+    assert res.video_id == "turbo_429_ok"
+    assert attempts == 2
+    sleep_mock.assert_awaited_once_with(1)
 
 
 async def test_discovery_rejects_oversized_response(start_server):

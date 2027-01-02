@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="320" viewBox="0 0 920 320" role="img" aria-label="Diagnostic privacy regression: partial authorization metadata">
+ <rect width="920" height="320" rx="16" fill="#101827"/>
+ <g font-family="sans-serif" fill="#f1f5f9">
+ <text x="28" y="38" font-size="21" font-weight="bold">Partial authorization markers: keep diagnostics private</text>
+ <text x="28" y="63" font-size="13" fill="#a8bbd0">Offline regression • synthetic metadata only • no credentials or real origins</text>
+ <g font-size="14" font-weight="bold"><text x="32" y="107">Test scenario</text><text x="563" y="107">Before</text><text x="742" y="107">After</text></g>
+ <g font-size="14">
+ <text x="32" y="145">Restored partial markers (4 keys × 4 malformed values)</text><text x="563" y="145" fill="#ffb4a9">16/16 fail</text><text x="742" y="145" fill="#78d9b6">16/16 pass</text>
+ <text x="32" y="184">Live failure recording with incomplete marker</text><text x="563" y="184" fill="#ffb4a9">4/4 fail</text><text x="742" y="184" fill="#78d9b6">4/4 pass</text>
+ <text x="32" y="223">Already-masked origin after marker loss</text><text x="563" y="223" fill="#ffb4a9">1/1 fail</text><text x="742" y="223" fill="#78d9b6">1/1 pass</text>
+ <text x="32" y="262">Public record retains normal diagnostics</text><text x="563" y="262" fill="#78d9b6">1/1 pass</text><text x="742" y="262" fill="#78d9b6">1/1 pass</text>
+ </g>
+ <path d="M28 120H892M28 159H892M28 198H892M28 237H892M28 276H892" stroke="#3a4c61"/>
+ <text x="28" y="303" font-size="12" fill="#a8bbd0">Same fail-closed marker predicate throughout record creation, serialization, and grouping.</text>
+ </g>
+</svg>

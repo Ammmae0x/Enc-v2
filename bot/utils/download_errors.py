@@ -92,6 +92,16 @@ _LEGACY_GONE_SUMMARY = "link expired, deleted, or not found (404/410)."
 _ORIGIN_ID_RE = re.compile(r"origin:(?:[0-9a-f]{12}|unknown)", re.ASCII)
 
 
+def is_authorized_source_record(record: dict[str, Any]) -> bool:
+    """Keep malformed/restored auth markers and already-masked records private."""
+    from bot.utils.source_session_manager import is_queue_meta_auth_required
+
+    return (
+        is_queue_meta_auth_required(record.get("queue_meta"))
+        or str(record.get("canonical_origin") or "").strip().lower() == "authorized-source"
+    )
+
+
 def legacy_unconfirmed_gone(record: dict[str, Any]) -> bool:
     """Identify the exact obsolete generated summary, never a genuine HTTP response.
 
@@ -100,8 +110,7 @@ def legacy_unconfirmed_gone(record: dict[str, Any]) -> bool:
     """
     if str(record.get("err_type") or "").upper() != "DOWNLOAD":
         return False
-    qmeta = record.get("queue_meta")
-    if isinstance(qmeta, dict) and qmeta.get("source_auth_required") is True:
+    if is_authorized_source_record(record):
         return False
     if clean_http_status(record.get("http_status")) is not None:
         return False
@@ -325,8 +334,7 @@ def canonical_origin_from_record(record: dict[str, Any]) -> str:
 
     Authorized-session records return `"authorized-source"` so protected origins are never exposed.
     """
-    qmeta = record.get("queue_meta")
-    if isinstance(qmeta, dict) and qmeta.get("source_auth_required") is True:
+    if is_authorized_source_record(record):
         return "authorized-source"
     raw_origin = str(record.get("canonical_origin") or "").strip().lower()
     if raw_origin == "authorized-source":

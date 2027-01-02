@@ -557,6 +557,7 @@ def _copy_diagnostic_fields(src: dict[str, Any], dst: dict[str, Any]) -> None:
     from bot.utils.download_errors import (
         canonical_diagnostic_code,
         canonical_origin_from_record,
+        is_authorized_source_record,
         legacy_unconfirmed_gone,
         safe_origin_id,
         sanitize_elapsed_ms,
@@ -566,8 +567,7 @@ def _copy_diagnostic_fields(src: dict[str, Any], dst: dict[str, Any]) -> None:
         sanitize_stage,
     )
 
-    qmeta = src.get("queue_meta")
-    is_auth = isinstance(qmeta, dict) and qmeta.get("source_auth_required") is True
+    is_auth = is_authorized_source_record(src)
     legacy_review = legacy_unconfirmed_gone(src)
     err_cat = "source_review" if legacy_review else str(src.get("error_category") or "").strip().lower()
     if err_cat and "://" not in err_cat and "?" not in err_cat:
@@ -1077,7 +1077,9 @@ def _record_failed_job(
     )
     from bot.utils.media_registry import classify_media_error
 
-    is_auth_rec = isinstance(meta_snap, dict) and meta_snap.get("source_auth_required") is True
+    from bot.utils.source_session_manager import is_queue_meta_auth_required
+
+    is_auth_rec = is_queue_meta_auth_required(meta_snap)
     clean_status = _clean_http_status(http_status)
     clean_ev = ""
     if isinstance(evidence_code, str):

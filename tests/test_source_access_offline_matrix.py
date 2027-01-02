@@ -10,13 +10,13 @@ Mongo unknown ACK + lossless replay, 12k queue stress, and strict TLS verificati
 from __future__ import annotations
 
 import asyncio
-import datetime
 import email.utils
 import http.server
-import ipaddress
 import resource
+import shutil
 import socketserver
 import ssl
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -25,10 +25,6 @@ from unittest.mock import patch
 
 import aiohttp
 import pytest
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509.oid import NameOID
 
 from bot.utils import (
     host_circuit_breaker as hcb,
@@ -45,6 +41,43 @@ _FAKE_MP4 = (b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2avc1mp41" + (b"M"
 
 
 def _make_self_signed_cert(tmp_path: Path) -> tuple[Path, Path]:
+    cert_path = tmp_path / "loopback_cert.pem"
+    key_path = tmp_path / "loopback_key.pem"
+    openssl = shutil.which("openssl")
+    if openssl:
+        subprocess.run(
+            [
+                openssl,
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                str(key_path),
+                "-out",
+                str(cert_path),
+                "-days",
+                "1",
+                "-subj",
+                "/CN=127.0.0.1",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        return cert_path, key_path
+    try:
+        import datetime
+        import ipaddress
+
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.x509.oid import NameOID
+    except ImportError:
+        pytest.skip("Neither openssl nor cryptography available for loopback TLS test")
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
     now = datetime.datetime.now(datetime.UTC)
@@ -62,8 +95,6 @@ def _make_self_signed_cert(tmp_path: Path) -> tuple[Path, Path]:
         )
         .sign(key, hashes.SHA256())
     )
-    cert_path = tmp_path / "loopback_cert.pem"
-    key_path = tmp_path / "loopback_key.pem"
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     key_path.write_bytes(
         key.private_bytes(

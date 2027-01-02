@@ -2217,7 +2217,9 @@ async def validate_output_file(file, input_file=None, input_duration=0, *, contr
                 tolerance = getattr(_bot, "sanity_duration_tol_pct", 2.5) / 100
                 if reason := check_picture_duration(profile, picture_duration, tolerance):
                     return False, reason
-            out_dur = float(profile.get("duration") or 0.0)
+            from bot.utils.media_timing import elapsed_container_duration
+
+            out_dur = elapsed_container_duration(profile)
             if input_duration > 0 and out_dur > 0:
                 diff_pct = abs(out_dur - input_duration) / input_duration * 100
                 if diff_pct > 5:
@@ -2258,8 +2260,10 @@ async def get_file_duration(file):
             return 0
         from bot.utils.media_profile import probe_media_profile
 
+        from bot.utils.media_timing import elapsed_container_duration
+
         profile = await probe_media_profile(str(file))
-        return float(profile.get("duration") or 0.0)
+        return elapsed_container_duration(profile)
     except Exception:
         return 0
 

@@ -211,7 +211,11 @@ def _next_prefetch_target(active_id, *, selection=None, prune=True):
         if selection is not None:
             selection["retry_at"] = min(selection.get("retry_at", deadline), deadline)
 
-    if mode(facade._bot) != "fifo":
+    schedule = mode(facade._bot) != "fifo" or any(
+        bool(getattr(facade._bot, flag, False))
+        for flag in ("quick_wins_first", "series_grouping_enabled", "day_night_size_split")
+    )
+    if schedule:
         key, entry = get_next_processable_job(
             queue, exclude_qids=(protected,), candidate_filter=prefetchable, observe_retry=note_retry,
         )
@@ -219,17 +223,31 @@ def _next_prefetch_target(active_id, *, selection=None, prune=True):
             row = meta_map.get(key)
             return (key, entry), int(row.get("size_bytes") or 0) if isinstance(row, dict) else 0
     else:
+        from bot.utils import quarantine_utils
+        from bot.utils.web_subs import missing as subtitle_is_missing
+        from bot.workers.uploaders.receipts import needs_reconciliation
+
         now = facade.time.time()
         deadlines = retry_deadlines(now=now)
+        quarantine = getattr(facade._bot, "quarantine", None) or {}
         for key, entry in queue.items():
             if key == protected or key in in_flight_uploads:
+                continue
+            row = meta_map.get(key)
+            if isinstance(row, dict) and (
+                row.get("host_paused")
+                or needs_reconciliation(row)
+                or row.get("subtitle_missing")
+                or subtitle_is_missing(row)
+            ):
+                continue
+            if quarantine and quarantine.get(quarantine_utils.key(key), {}).get("held"):
                 continue
             eligible = retry_eligible_at(key, deadlines)
             if eligible > now:
                 note_retry(eligible)
                 continue
             if prefetchable(key, entry):
-                row = meta_map.get(key)
                 return (key, entry), int(row.get("size_bytes") or 0) if isinstance(row, dict) else 0
     return None, 0
 

@@ -34,7 +34,7 @@ def run(argv,cwd,tag):
     if proc.returncode: raise RuntimeError(f'{tag} rc={proc.returncode} {err.read_text(errors="replace")[-1500:]}')
     return out.read_text(),{"rss_kib":usage.ru_maxrss,"seconds":round(elapsed,3)}
 def probe(path,cwd):
-    text,_=run(['ffprobe','-v','error','-threads','1','-protocol_whitelist','file','-select_streams','V:0','-show_frames','-show_streams','-show_format','-show_entries','frame=best_effort_timestamp:stream=codec_name,width,height,pix_fmt,field_order,color_transfer,sample_aspect_ratio,color_range,chroma_location,color_space,color_primaries,time_base:stream_side_data=side_data_type,rotation,displaymatrix:format=format_name','-of','json','-i',str(path)],cwd,path.stem+'-clock')
+    text,_=run(['ffprobe','-v','error','-threads','1','-protocol_whitelist','file','-select_streams','V:0','-show_frames','-show_streams','-show_format','-show_entries','frame=best_effort_timestamp,duration:stream=codec_name,width,height,pix_fmt,field_order,color_transfer,sample_aspect_ratio,color_range,chroma_location,color_space,color_primaries,time_base:stream_side_data=side_data_type,rotation,displaymatrix:format=format_name','-of','json','-i',str(path)],cwd,path.stem+'-clock')
     return parse_mp4_clock_witness(text,fps=25)
 def packets(path,cwd):
     text,_=run(['ffprobe','-v','error','-threads','1','-protocol_whitelist','file','-select_streams','V:0','-show_packets','-show_entries','packet=size','-of','json','-i',str(path)],cwd,path.stem+'-packets')

@@ -15,7 +15,7 @@ def _probe(*, origin=0, timebase="1/90000", frames=120):
         streams=[dict(codec_name="h264", width=1920, height=1080, pix_fmt="yuv420p",
                       sample_aspect_ratio="1:1", color_range="tv", color_space="bt709",
                       color_transfer="bt709", color_primaries="bt709", time_base=timebase)],
-        frames=[dict(best_effort_timestamp=origin + i * 3000) for i in range(frames)],
+        frames=[dict(best_effort_timestamp=origin + i * 3000, duration=3000) for i in range(frames)],
     )
 
 
@@ -35,6 +35,7 @@ def test_native_mp4_source_may_have_another_exact_integer_time_base():
     src = _probe(timebase="1/30000")
     for i, row in enumerate(src["frames"]):
         row["best_effort_timestamp"] = i * 1000
+        row["duration"] = 1000
     _, points = parse_mp4_clock_witness(json.dumps(src), window_offset=0)
     assert points == tuple(Fraction(i, 30) for i in range(120))
 
@@ -110,6 +111,7 @@ def test_exact_native_hevc10_24fps_clock_and_private_stage_decoder():
     raw["streams"][0].update(codec_name="ffv1", pix_fmt="yuv420p10le")
     for i, row in enumerate(raw["frames"]):
         row["best_effort_timestamp"] = i * 3750
+        row["duration"] = 3750
     profile, points = parse_mp4_clock_witness(json.dumps(raw), fps=24, source_profile="hevc10",
                                                retention_ffv1_10bit_stage=True)
     assert profile["pix_fmt"] == "yuv420p10le"
@@ -144,6 +146,7 @@ def test_exact_native_h264_25fps_clock_and_packet_count():
     raw = _probe(frames=100)
     for i, row in enumerate(raw["frames"]):
         row["best_effort_timestamp"] = i * 3600
+        row["duration"] = 3600
     profile, points = parse_mp4_clock_witness(json.dumps(raw), fps=25)
     assert profile["pix_fmt"] == "yuv420p"
     assert points == tuple(Fraction(i, 25) for i in range(100))
@@ -162,7 +165,70 @@ def test_native_h264_25fps_source_window_can_use_native_1_1000_clock():
     raw = _probe(timebase="1/1000", frames=150)
     for i, row in enumerate(raw["frames"]):
         row["best_effort_timestamp"] = 15000 + i * 40
+        row["duration"] = 40
     _, points = parse_mp4_clock_witness(json.dumps(raw), fps=25, window_offset=16)
     assert points == tuple(Fraction(i, 25) for i in range(100))
     with pytest.raises(ValueError):
         parse_mp4_clock_witness(json.dumps(raw), fps=25)
+
+
+@pytest.mark.parametrize("duration", [None, 0, -1, 3001, 90000, True, "N/A"])
+def test_exact_clock_rejects_unverified_frame_duration(duration):
+    raw = _probe()
+    for frame in raw["frames"]:
+        frame["duration"] = 3000
+    if duration is None:
+        del raw["frames"][-1]["duration"]
+    else:
+        raw["frames"][-1]["duration"] = duration
+    with pytest.raises(ValueError):
+        parse_mp4_clock_witness(json.dumps(raw))
+
+
+def test_real_mp4_frame_tail_duration_not_hidden_by_exact_pts(tmp_path):
+    import shutil
+    import subprocess
+
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg required for real MP4 clock witness")
+    normal = tmp_path / "normal.mp4"
+    extended = tmp_path / "extended.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=1920x1080:r=25:d=4",
+        "-c:v", "libx264", "-bf", "0", "-threads", "2", "-preset", "ultrafast",
+        "-pix_fmt", "yuv420p", "-video_track_timescale", "90000", str(normal),
+    ], check=True, timeout=20, capture_output=True)
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-i", str(normal), "-map", "0:v", "-c", "copy",
+        "-bsf:v", "setts=duration='if(eq(N,99),90000,DURATION)'",
+        "-video_track_timescale", "90000", str(extended),
+    ], check=True, timeout=20, capture_output=True)
+
+    def probe(path):
+        return subprocess.check_output([
+            "ffprobe", "-v", "error", "-threads", "1", "-select_streams", "V:0",
+            "-show_frames", "-show_streams", "-show_format", "-show_entries",
+            "frame=best_effort_timestamp,duration:stream=codec_name,width,height,pix_fmt,time_base:"
+            "format=format_name,duration", "-of", "json", str(path),
+        ], text=True, timeout=20)
+
+    normal_text, extended_text = probe(normal), probe(extended)
+    clean, bad = json.loads(normal_text), json.loads(extended_text)
+    assert clean["format"]["duration"] == "4.000000"
+    assert bad["format"]["duration"] == "4.960000"
+    assert [row["best_effort_timestamp"] for row in clean["frames"]] == [
+        row["best_effort_timestamp"] for row in bad["frames"]
+    ]
+
+    def packets(path):
+        text = subprocess.check_output([
+            "ffprobe", "-v", "error", "-select_streams", "V:0", "-show_packets",
+            "-show_data_hash", "sha256", "-show_entries", "packet=pts,data_hash",
+            "-of", "json", str(path),
+        ], text=True, timeout=20)
+        return json.loads(text)["packets"]
+
+    assert packets(normal) == packets(extended)
+    assert len(parse_mp4_clock_witness(normal_text, fps=25)[1]) == 100
+    with pytest.raises(ValueError):
+        parse_mp4_clock_witness(extended_text, fps=25)

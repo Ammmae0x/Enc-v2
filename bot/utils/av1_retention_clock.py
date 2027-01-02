@@ -101,11 +101,21 @@ def parse_mp4_clock_witness(text, *, fps=30, window_offset=None, source_profile=
     if any(a >= b for a, b in zip(points, points[1:])):
         raise ValueError("Unqualified MP4 frame order")
     origin = 0 if window_offset is None else window_offset
-    if window_offset is not None:
-        points = tuple(p for p in points if origin <= p < origin + 4)
+    selected = tuple((point, frame) for point, frame in zip(points, frames)
+                     if window_offset is None or origin <= point < origin + 4)
+    points = tuple(point for point, _ in selected)
     expected = tuple(Fraction(origin) + Fraction(i, fps) for i in range(4 * fps))
     if points != expected:
         raise ValueError("Unqualified exact MP4 sample cadence")
+    # Exact start timestamps alone do not witness the last frame's end.
+    # An extended final picture can keep every PTS identical while making
+    # the scored four-second sample longer than its paired reference.
+    try:
+        durations = tuple(_integer(frame["duration"]) * rate for _, frame in selected)
+    except (TypeError, KeyError) as exc:
+        raise ValueError("Unqualified MP4 frame duration") from exc
+    if any(duration != Fraction(1, fps) for duration in durations):
+        raise ValueError("Unqualified MP4 frame duration")
     profile = {
         "width": stream.get("width"), "height": stream.get("height"),
         "vcodec": stream.get("codec_name"), "pix_fmt": stream.get("pix_fmt"),
@@ -127,7 +137,7 @@ async def mp4_clock_witness(path, runner, fps, *, window_offset=None, source_pro
             raise ValueError("Unqualified MP4 sample offset")
         argv.extend(["-read_intervals", f"{window_offset}%{window_offset + 5}"])
     argv.extend(["-show_frames", "-show_streams", "-show_format", "-show_entries",
-                 "frame=best_effort_timestamp:stream=codec_name,width,height,pix_fmt,field_order,"
+                 "frame=best_effort_timestamp,duration:stream=codec_name,width,height,pix_fmt,field_order,"
                  "color_transfer,sample_aspect_ratio,color_range,chroma_location,color_space,color_primaries,"
                  "time_base:stream_side_data=side_data_type,rotation,displaymatrix:format=format_name",
                  "-of", "json", "-i", str(path)])

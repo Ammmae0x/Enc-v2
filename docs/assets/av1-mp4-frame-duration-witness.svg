@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="405" viewBox="0 0 960 405" role="img" aria-labelledby="title desc">
+  <title id="title">Exact frame timestamps are not enough to certify sample duration</title>
+  <desc id="desc">Actual checksum-pinned FFmpeg MP4 fixture: both clips have 100 pictures with identical timestamps, last start 3.96 seconds. Normal last picture duration 0.04 seconds, ending at 4 seconds. Modified last picture duration 1 second, ending at 4.96 seconds. Old gate accepted both; new gate rejects extended tail.</desc>
+  <rect width="960" height="405" rx="20" fill="#101b2d"/>
+  <g font-family="system-ui,sans-serif" fill="#f1f5f9">
+    <text x="30" y="45" font-size="25" font-weight="700">AV1 MP4 sample clock: prove frame ends, not just starts</text>
+    <text x="30" y="75" font-size="16" fill="#b4c6da">Measured on FFmpeg 8.1 pinned build · 1080p25 · 100 identical picture timestamps</text>
+    <g font-size="16">
+      <text x="30" y="130">Normal</text>
+      <text x="30" y="220">Extended tail</text>
+    </g>
+    <!-- Scale: 150px/sec; x=150 -->
+    <rect x="150" y="109" width="594" height="28" rx="4" fill="#386c9e"/>
+    <rect x="744" y="109" width="6" height="28" fill="#5ee3b3"/>
+    <rect x="150" y="199" width="594" height="28" rx="4" fill="#386c9e"/>
+    <rect x="744" y="199" width="150" height="28" rx="4" fill="#e98262"/>
+    <line x1="744" y1="95" x2="744" y2="236" stroke="#cbd5e1" stroke-dasharray="4 4"/>
+    <text x="729" y="92" text-anchor="end" font-size="14" fill="#cbd5e1">Last PTS 3.96s</text>
+    <text x="756" y="129" font-size="15" fill="#5ee3b3">4.00s</text>
+    <text x="812" y="218" text-anchor="middle" font-size="15" fill="#101b2d" font-weight="700">1.00s hold</text>
+    <text x="894" y="249" text-anchor="end" font-size="15" fill="#ffad98">4.96s end</text>
+    <text x="150" y="157" font-size="14" fill="#b4c6da">First 99 frames: 3.96s</text>
+    <text x="150" y="247" font-size="14" fill="#b4c6da">Same packets and PTS; last frame duration differs (+0.96s)</text>
+    <rect x="30" y="302" width="435" height="63" rx="8" fill="#64392c"/>
+    <rect x="495" y="302" width="435" height="63" rx="8" fill="#214e45"/>
+    <text x="48" y="326" font-size="17" fill="#ffbcaa" font-weight="700">Before: both clocks accepted</text>
+    <text x="48" y="349" font-size="15">Only frame start times were checked.</text>
+    <text x="513" y="326" font-size="17" fill="#84f1c7" font-weight="700">After: extended tail rejected</text>
+    <text x="513" y="349" font-size="15">Each selected frame must last 1/fps.</text>
+    <text x="30" y="390" font-size="13" fill="#b4c6da">Report-only retention gate; no production codec or preset changed.</text>
+  </g>
+</svg>

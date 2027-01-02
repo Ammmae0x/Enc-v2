@@ -520,24 +520,30 @@ _MAX_PORNHUB_HTML_BYTES = 4 * 1024 * 1024
 
 
 class _BoundedWebpageReader:
-    """Wrap a yt-dlp HTTP response handle so cumulative .read() calls cannot exceed limit bytes."""
+    """Wrap a yt-dlp HTTP response handle so cumulative reads cannot exceed limit bytes."""
 
     def __init__(self, inner: Any, limit: int = _MAX_PORNHUB_HTML_BYTES) -> None:
         self._inner = inner
         self._limit = int(limit)
         self._bytes_read = 0
 
-    def read(self, amt: int | None = None) -> bytes:
+    def _raise_limit(self) -> None:
+        self.close()
+        raise ExtractorError("PornHub page exceeded the 4 MiB limit", expected=True)
+
+    def _check_header_and_remaining(self) -> int:
         hdrs = getattr(self._inner, "headers", None)
         if hdrs is not None and hasattr(hdrs, "get"):
             cl_raw = str(hdrs.get("Content-Length") or hdrs.get("content-length") or "").strip()
-            if cl_raw.isdigit() and int(cl_raw) > self._limit:
-                self.close()
-                raise ExtractorError("PornHub page exceeded the 4 MiB limit", expected=True)
+            if cl_raw.isascii() and cl_raw.isdigit() and int(cl_raw) > self._limit:
+                self._raise_limit()
         remaining = self._limit - self._bytes_read
         if remaining < 0:
-            self.close()
-            raise ExtractorError("PornHub page exceeded the 4 MiB limit", expected=True)
+            self._raise_limit()
+        return remaining
+
+    def read(self, amt: int | None = None) -> bytes:
+        remaining = self._check_header_and_remaining()
         # A finite read must not consume a lookahead byte and discard it.
         # Probe past the limit only when the requested read would cross it.
         if amt == 0:
@@ -554,9 +560,31 @@ class _BoundedWebpageReader:
             buf.extend(chunk)
         self._bytes_read += len(buf)
         if self._bytes_read > self._limit:
-            self.close()
-            raise ExtractorError("PornHub page exceeded the 4 MiB limit", expected=True)
+            self._raise_limit()
         return bytes(buf)
+
+    def readline(self, size: int | None = -1) -> bytes:
+        remaining = self._check_header_and_remaining()
+        if size == 0:
+            return b""
+        target = remaining + 1 if size is None or size < 0 else min(int(size), remaining + 1)
+        data = self._inner.readline(target)
+        if not data:
+            return b""
+        self._bytes_read += len(data)
+        if self._bytes_read > self._limit:
+            self._raise_limit()
+        return bytes(data)
+
+    def readinto(self, b: Any) -> int:
+        self._check_header_and_remaining()
+        with memoryview(b).cast("B") as view:
+            if view.nbytes == 0:
+                return 0
+            data = self.read(view.nbytes)
+            n = len(data)
+            view[:n] = data
+            return n
 
     def close(self) -> None:
         close_fn = getattr(self._inner, "close", None)
@@ -769,8 +797,9 @@ class PornHubProfileIE(InfoExtractor):
         explicit_page: int | None = None
         keep_query: list[tuple[str, str]] = []
         for k, v in q_pairs:
-            if k.lower() == "page" and v.strip().isdigit():
-                explicit_page = max(1, int(v.strip()))
+            pv = v.strip()
+            if k.lower() == "page" and pv.isascii() and pv.isdigit():
+                explicit_page = max(1, int(pv))
             else:
                 keep_query.append((k, v))
 
@@ -1543,7 +1572,11 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                 upload_date = self._search_regex(r"/(\d{6}/\d{2})/", video_url, "upload data", default=None)
                 if upload_date:
                     upload_date = upload_date.replace("/", "")
-            if "/video/get_media" in video_url:
+            try:
+                _vu_path = urllib.parse.urlsplit(video_url).path
+            except ValueError:
+                _vu_path = ""
+            if _vu_path == "/video/get_media":
                 # The JSON metadata route is first-party only. Resolve leading-slash
                 # relative routes strictly against first_party_origin; never forward
                 # origin/referer headers to a page-supplied foreign endpoint.
@@ -1674,9 +1707,9 @@ class PornHubPlaylistIE(_HardenedPornHubBaseMixin, _UpstreamPornHubPlaylistIE):
         )
         return [
             self.url_result(
-                f"https://www.{host}/{video_url}",
+                f"https://www.{host}/{html.unescape(video_url)}",
                 PornHubIE.ie_key(),
-                video_title=item_title,
+                video_title=html.unescape(item_title),
             )
             for video_url, item_title in orderedSet(
                 re.findall(

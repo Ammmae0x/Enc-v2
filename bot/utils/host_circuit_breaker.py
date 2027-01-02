@@ -507,10 +507,28 @@ def mirrors(url):
 
 
 def _failure(exc):
+    raw_msg = str(exc).lower()
+    message = _URL_STRIP_RE.sub(" ", raw_msg)
     status = getattr(exc, "status", None)
     if status == 401:
         return "401"
     if status == 403:
+        if any(
+            x in message
+            for x in (
+                "signature expired",
+                "expired signature",
+                "token expired",
+                "expired token",
+                "url expired",
+                "link expired",
+                "request has expired",
+                "nosuchkey",
+                "does not exist",
+            )
+        ):
+            # Per-URL expiry must not trip the host-wide circuit breaker.
+            return None
         return "403"
     if status == 429:
         return "429"
@@ -518,8 +536,6 @@ def _failure(exc):
         return "5xx"
     if isinstance(status, int) and status in (400, 404, 410, 416, 451):
         return None
-    raw_msg = str(exc).lower()
-    message = _URL_STRIP_RE.sub(" ", raw_msg)
     if any(
         x in message
         for x in (
@@ -543,6 +559,11 @@ def _failure(exc):
             "log in to",
             "drm",
             "private video",
+            "content is private",
+            "password-protected",
+            "password required",
+            "members only",
+            "members-only",
         )
     ):
         # Per-item access restrictions must not open the circuit breaker for the entire public host.

@@ -10,6 +10,7 @@ import base64
 import hashlib
 import html
 import json
+import math
 import re
 import threading
 import time
@@ -37,30 +38,33 @@ _MAX_EXTRACTOR_BODY_BYTES = 4 * 1024 * 1024
 
 
 class _BoundedResponseReader:
-    """Wrap a yt-dlp HTTP response handle so cumulative .read() calls cannot exceed limit bytes."""
+    """Wrap a yt-dlp HTTP response handle so cumulative reads cannot exceed limit bytes."""
 
     def __init__(self, inner: Any, limit: int = _MAX_EXTRACTOR_BODY_BYTES) -> None:
         self._inner = inner
         self._limit = int(limit)
         self._bytes_read = 0
 
-    def read(self, amt: int | None = None) -> bytes:
+    def _raise_limit(self) -> None:
+        self._close_inner()
+        raise ExtractorError(
+            f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
+            expected=True,
+        )
+
+    def _check_header_and_remaining(self) -> int:
         hdrs = getattr(self._inner, "headers", None)
         if hdrs is not None and hasattr(hdrs, "get"):
             cl_raw = str(hdrs.get("Content-Length") or hdrs.get("content-length") or "").strip()
-            if cl_raw.isdigit() and int(cl_raw) > self._limit:
-                self._close_inner()
-                raise ExtractorError(
-                    f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
-                    expected=True,
-                )
+            if cl_raw.isascii() and cl_raw.isdigit() and int(cl_raw) > self._limit:
+                self._raise_limit()
         remaining = self._limit - self._bytes_read
         if remaining < 0:
-            self._close_inner()
-            raise ExtractorError(
-                f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
-                expected=True,
-            )
+            self._raise_limit()
+        return remaining
+
+    def read(self, amt: int | None = None) -> bytes:
+        remaining = self._check_header_and_remaining()
         # A finite read must not consume a lookahead byte and discard it.
         # Probe past the limit only when the requested read would cross it.
         if amt == 0:
@@ -77,12 +81,31 @@ class _BoundedResponseReader:
             buf.extend(chunk)
         self._bytes_read += len(buf)
         if self._bytes_read > self._limit:
-            self._close_inner()
-            raise ExtractorError(
-                f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
-                expected=True,
-            )
+            self._raise_limit()
         return bytes(buf)
+
+    def readline(self, size: int | None = -1) -> bytes:
+        remaining = self._check_header_and_remaining()
+        if size == 0:
+            return b""
+        target = remaining + 1 if size is None or size < 0 else min(int(size), remaining + 1)
+        data = self._inner.readline(target)
+        if not data:
+            return b""
+        self._bytes_read += len(data)
+        if self._bytes_read > self._limit:
+            self._raise_limit()
+        return bytes(data)
+
+    def readinto(self, b: Any) -> int:
+        self._check_header_and_remaining()
+        with memoryview(b).cast("B") as view:
+            if view.nbytes == 0:
+                return 0
+            data = self.read(view.nbytes)
+            n = len(data)
+            view[:n] = data
+            return n
 
     def _close_inner(self) -> None:
         close_fn = getattr(self._inner, "close", None)
@@ -644,9 +667,11 @@ class GofileIE(_BoundedResponseMixin, InfoExtractor):
                     expected=True,
                 ) from exc
 
-            status = str((resp or {}).get("status") or "").strip()
+            if not isinstance(resp, dict):
+                raise ExtractorError("Gofile returned invalid metadata", expected=True)
+            status = str(resp.get("status") or "").strip()
             if status == "ok":
-                data = (resp or {}).get("data")
+                data = resp.get("data")
                 if not isinstance(data, dict):
                     raise ExtractorError("Gofile returned empty metadata", expected=True)
                 return data, token
@@ -809,10 +834,14 @@ class GofileIE(_BoundedResponseMixin, InfoExtractor):
                 webpage_url=f"https://gofile.io/d/{content_id}?gofile_item={urllib.parse.quote(target_child_id, safe='')}",
             )
 
+        def _fallback_item_id(node: dict[str, Any]) -> str:
+            seed = f"{node.get('link') or ''}|{node.get('name') or ''}"
+            return f"{content_id}:{hashlib.sha256(seed.encode('utf-8', errors='ignore')).hexdigest()[:8]}"
+
         if self.get_param("extract_flat"):
             entries = []
             for v in videos:
-                vid = str(v.get("id") or "")
+                vid = str(v.get("id") or "").strip()
                 vname = str(v.get("name") or vid or "video.mp4")
                 item_url = (
                     f"https://gofile.io/d/{content_id}?gofile_item={urllib.parse.quote(vid, safe='')}"
@@ -821,7 +850,7 @@ class GofileIE(_BoundedResponseMixin, InfoExtractor):
                 )
                 entry: dict[str, Any] = {
                     "_type": "url",
-                    "id": vid or content_id,
+                    "id": vid or _fallback_item_id(v),
                     "url": item_url,
                     "title": vname[:200],
                     "ie_key": "Gofile",
@@ -834,7 +863,7 @@ class GofileIE(_BoundedResponseMixin, InfoExtractor):
 
         if len(videos) == 1:
             v = videos[0]
-            vid = str(v.get("id") or content_id)
+            vid = str(v.get("id") or "").strip() or content_id
             return self._file_info_dict(
                 v,
                 token,
@@ -843,19 +872,24 @@ class GofileIE(_BoundedResponseMixin, InfoExtractor):
                 webpage_url=f"https://gofile.io/d/{content_id}",
             )
 
-        entries = [
-            self._file_info_dict(
-                v,
-                token,
-                ua,
-                item_id=str(v.get("id") or content_id),
-                webpage_url=(
-                    f"https://gofile.io/d/{content_id}"
-                    f"?gofile_item={urllib.parse.quote(str(v.get('id') or ''), safe='')}"
-                ),
+        entries = []
+        for v in videos:
+            vid = str(v.get("id") or "").strip()
+            item_id = vid or _fallback_item_id(v)
+            wp_url = (
+                f"https://gofile.io/d/{content_id}?gofile_item={urllib.parse.quote(vid, safe='')}"
+                if vid
+                else f"https://gofile.io/d/{content_id}"
             )
-            for v in videos
-        ]
+            entries.append(
+                self._file_info_dict(
+                    v,
+                    token,
+                    ua,
+                    item_id=item_id,
+                    webpage_url=wp_url,
+                )
+            )
         return self.playlist_result(entries, playlist_id=content_id, playlist_title=str(data.get("name") or content_id))
 
 
@@ -908,7 +942,13 @@ class FilesterIE(_BoundedResponseMixin, InfoExtractor):
         for endpoint in ("/v2/api/public/download", "/v2/api/public/view"):
             try:
                 candidate = self._request_token(host, slug, ua, endpoint)
-                if isinstance(candidate, dict) and candidate.get("file") and candidate.get("token"):
+                if (
+                    isinstance(candidate, dict)
+                    and isinstance(candidate.get("file"), str)
+                    and candidate["file"].strip()
+                    and isinstance(candidate.get("token"), str)
+                    and candidate["token"].strip()
+                ):
                     token_data = candidate
                     break
             except ExtractorError as exc:
@@ -929,14 +969,22 @@ class FilesterIE(_BoundedResponseMixin, InfoExtractor):
             )
 
         file_name = str(token_data.get("name") or og_title or slug).strip()
-        if not _is_video_file(file_name) and not _is_video_file(og_title):
+        fn_path = urllib.parse.urlsplit(file_name).path.lower().strip()
+        fn_has_non_video_ext = "." in fn_path and ("." + fn_path.rsplit(".", 1)[-1]) in _NON_VIDEO_EXTS
+        if fn_has_non_video_ext or (not _is_video_file(file_name) and not _is_video_file(og_title)):
             raise ExtractorError("Filester link does not contain a video file", expected=True)
 
         server = str(token_data.get("server") or "").strip().rstrip("/")
-        if not server.lower().startswith("https://"):
+        srv_p = urllib.parse.urlsplit(server)
+        if (
+            srv_p.scheme.lower() != "https"
+            or not srv_p.hostname
+            or srv_p.username is not None
+            or srv_p.password is not None
+        ):
             server = _FILES_CDN_FALLBACKS[0]
-        file_id = urllib.parse.quote(str(token_data["file"]).lstrip("/"), safe="/-._")
-        token_q = urllib.parse.quote(str(token_data["token"]), safe="")
+        file_id = urllib.parse.quote(token_data["file"].strip().lstrip("/"), safe="/-._")
+        token_q = urllib.parse.quote(token_data["token"].strip(), safe="")
         dl_url = f"{server}/v2/{file_id}?token={token_q}&download=true"
         if file_name:
             dl_url += f"&n={urllib.parse.quote(file_name, safe='')}"
@@ -972,7 +1020,7 @@ class BunkrAlbumIE(_BoundedResponseMixin, InfoExtractor):
             hdrs = getattr(response, "headers", None)
             if hdrs is not None and hasattr(hdrs, "get"):
                 cl_raw = str(hdrs.get("Content-Length") or hdrs.get("content-length") or "").strip()
-                if cl_raw.isdigit() and int(cl_raw) > limit:
+                if cl_raw.isascii() and cl_raw.isdigit() and int(cl_raw) > limit:
                     raise ExtractorError("Bunkr album page exceeded the 4 MiB limit", expected=True)
             chunks = bytearray()
             while len(chunks) <= limit:
@@ -1097,9 +1145,14 @@ class BunkrIE(_BoundedResponseMixin, InfoExtractor):
             return None
         raw_url = str(resp["url"])
         if resp.get("encrypted") and resp.get("timestamp") is not None:
+            raw_ts = resp["timestamp"]
+            if isinstance(raw_ts, bool):
+                return None
+            if isinstance(raw_ts, float) and not math.isfinite(raw_ts):
+                return None
             try:
-                return decrypt_bunkr_vs_url(raw_url, resp["timestamp"])
-            except (TypeError, ValueError, UnicodeDecodeError):
+                return decrypt_bunkr_vs_url(raw_url, raw_ts)
+            except (TypeError, ValueError, OverflowError, UnicodeDecodeError):
                 return None
         return raw_url
 
@@ -1170,7 +1223,7 @@ class BunkrIE(_BoundedResponseMixin, InfoExtractor):
             },
         }
         if m_cover:
-            cover = _unescape_js_string(m_cover.group(1))
+            cover = _unescape_js_string(m_cover.group(2))
             if cover.startswith(("http://", "https://")):
                 info["thumbnail"] = cover
         return info
@@ -1344,10 +1397,15 @@ class BalbumsIE(_BoundedResponseMixin, InfoExtractor):
             note=f"Fetching balbums live {api_type} feed",
             headers={"User-Agent": ua, "Referer": f"https://{host}/live"},
         )
+        if not isinstance(payload, dict):
+            raise ExtractorError("balbums.st live feed returned invalid metadata", expected=True)
         entries: list[dict[str, Any]] = []
         seen: set[str] = set()
         if api_type == "album":
-            for alb in (payload or {}).get("albums") or []:
+            raw_albums = payload.get("albums")
+            if raw_albums is not None and not isinstance(raw_albums, list):
+                raise ExtractorError("balbums.st live feed returned invalid albums list", expected=True)
+            for alb in raw_albums or ():
                 if not isinstance(alb, dict):
                     continue
                 ident = str(alb.get("identifier") or "").strip()
@@ -1367,7 +1425,10 @@ class BalbumsIE(_BoundedResponseMixin, InfoExtractor):
                     break
             pl_title = "Bunkr Live Albums"
         else:
-            for fl in (payload or {}).get("files") or []:
+            raw_files = payload.get("files")
+            if raw_files is not None and not isinstance(raw_files, list):
+                raise ExtractorError("balbums.st live feed returned invalid files list", expected=True)
+            for fl in raw_files or ():
                 if not isinstance(fl, dict):
                     continue
                 slug = str(fl.get("slug") or "").strip()

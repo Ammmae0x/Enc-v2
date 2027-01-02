@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from . import ops as facade
 
 
@@ -155,6 +157,7 @@ def autorule_action(action: str, data: dict[str, facade.Any]) -> dict[str, facad
 
 def quarantine_snapshot() -> dict[str, facade.Any]:
     from bot.workers.auto.transcode_retry import (
+        _failed_record_timestamp,
         failure_playbook,
         is_source_access_blocked,
     )
@@ -164,6 +167,17 @@ def quarantine_snapshot() -> dict[str, facade.Any]:
     for k, v in held.items():
         rec = v["record"]
         grp = facade.quarantine_utils.error_group(rec)
+        timestamp = _failed_record_timestamp(rec.get("timestamp"))
+        if timestamp is None:
+            legacy = rec.get("failed_at")
+            timestamp = _failed_record_timestamp(legacy)
+            if timestamp is None and isinstance(legacy, str) and len(legacy) <= 64:
+                try:
+                    datetime.fromisoformat(legacy)
+                except ValueError:
+                    pass
+                else:
+                    timestamp = legacy
         items.append(
             {
                 "id": k,
@@ -175,7 +189,7 @@ def quarantine_snapshot() -> dict[str, facade.Any]:
                 "source_access_blocked": is_source_access_blocked(rec),
                 "error_message": str(rec.get("reason") or "")[:300],
                 "err_type": rec.get("err_type"),
-                "timestamp": rec.get("timestamp") or rec.get("failed_at"),
+                "timestamp": timestamp,
             }
         )
     return {"revision": facade.quarantine_utils.revision(held), "items": items}

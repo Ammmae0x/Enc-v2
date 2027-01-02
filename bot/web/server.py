@@ -695,6 +695,7 @@ def create_app(token=""):
         )
         from bot.workers.auto.transcode import _deserialize_failed_job_record
         from bot.workers.auto.transcode_retry import (
+            _failed_record_timestamp,
             is_login_eligible_for_auth_session,
             is_source_access_blocked,
         )
@@ -774,8 +775,8 @@ def create_app(token=""):
                 has_marker = is_queue_meta_auth_required(rec.get("queue_meta"))
                 reason = _sanitized_source_reason(rec)
                 src_name = _source_display_name(origin)
-                ts_val = rec.get("timestamp")
-                ts_int = int(ts_val) if isinstance(ts_val, (int, float)) and not isinstance(ts_val, bool) else None
+                ts_val = _failed_record_timestamp(rec.get("timestamp"))
+                ts_int = int(ts_val) if ts_val is not None else None
                 job_row = {
                     "id": token,
                     "store": store_name,

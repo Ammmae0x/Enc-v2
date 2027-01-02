@@ -169,7 +169,10 @@ def live_logs_since(
 
 def _failure_store_snapshot(records) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Count the retained store; keep the per-job dashboard projection bounded."""
-    from bot.workers.auto.transcode_retry import failure_playbook
+    from bot.workers.auto.transcode_retry import (
+        _failed_record_timestamp,
+        failure_playbook,
+    )
 
     # Freeze only references, not job payloads. ops_snapshot runs in a worker
     # thread while the queue worker may append or remove failure records.
@@ -186,7 +189,7 @@ def _failure_store_snapshot(records) -> tuple[list[dict[str, Any]], dict[str, An
         counts[category] = counts.get(category, 0) + 1
         if len(recent) < 12:
             recent.append({"name": str(row.get("name") or "Job")[:160],
-                           "timestamp": row.get("timestamp"), **playbook})
+                           "timestamp": _failed_record_timestamp(row.get("timestamp")), **playbook})
     return recent, {"total": len(rows), "actionable": len(rows) - excluded,
                     "excluded": excluded, "by_recovery_category": counts}
 

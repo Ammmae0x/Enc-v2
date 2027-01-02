@@ -506,6 +506,29 @@ def mirrors(url):
     return ()
 
 
+# A source-specific refusal must still fail the job, but is not evidence
+# that other media on the same origin is unavailable. Generic 403s and
+# explicit anti-bot challenges remain circuit failures.
+_ITEM_SPECIFIC_403_MARKERS = (
+    "signature expired", "expired signature", "signature has expired",
+    "token expired", "expired token", "token has expired", "token is expired",
+    "url expired", "url has expired", "link expired", "link has expired",
+    "request has expired", "nosuchkey", "does not exist",
+    "private video", "content is private", "video is private", "file is private",
+    "password-protected", "password required", "members only", "members-only",
+)
+_CHALLENGE_MARKERS = (
+    "challenge", "captcha", "turnstile", "ddos-guard", "cloudflare",
+    "bunnyshield", "shield-challenge", "verify you are human",
+    "not a bot",
+)
+
+
+def _is_item_specific_403(message):
+    return (not any(marker in message for marker in _CHALLENGE_MARKERS)
+            and any(marker in message for marker in _ITEM_SPECIFIC_403_MARKERS))
+
+
 def _failure(exc):
     raw_msg = str(exc).lower()
     message = _URL_STRIP_RE.sub(" ", raw_msg)
@@ -513,42 +536,18 @@ def _failure(exc):
     if status == 401:
         return "401"
     if status == 403:
-        if any(
-            x in message
-            for x in (
-                "signature expired",
-                "expired signature",
-                "token expired",
-                "expired token",
-                "url expired",
-                "link expired",
-                "request has expired",
-                "nosuchkey",
-                "does not exist",
-            )
-        ):
-            # Per-URL expiry must not trip the host-wide circuit breaker.
-            return None
-        return "403"
+        return None if _is_item_specific_403(message) else "403"
     if status == 429:
         return "429"
     if isinstance(status, int) and 500 <= status < 600:
         return "5xx"
     if isinstance(status, int) and status in (400, 404, 410, 416, 451):
         return None
-    if any(
-        x in message
-        for x in (
-            "challenge",
-            "captcha",
-            "turnstile",
-            "ddos-guard",
-            "cloudflare",
-            "bunnyshield",
-            "shield-challenge",
-            "forbidden",
-        )
-    ):
+    if status is None and _HTTP_STATUS_RE_MAP[1][0].search(message):
+        # Some public extractors provide only textual HTTP errors.
+        if _is_item_specific_403(message):
+            return None
+    if any(x in message for x in _CHALLENGE_MARKERS) or "forbidden" in message:
         return "403"
     if any(
         x in message

@@ -431,7 +431,7 @@ async def detect_url_intake_mode(
                     content_disposition = str(
                         resp.headers.get("Content-Disposition") or ""
                     ).strip()
-                    if ctype and ctype != "application/octet-stream":
+                    if ctype and ctype not in ("application/octet-stream", "text/plain"):
                         need_range_get = False
         except (TimeoutError, aiohttp.ClientError, ValueError, OSError):
             need_range_get = True
@@ -489,6 +489,14 @@ async def detect_url_intake_mode(
                 **extra_cd,
             }
         if head_bytes:
+            if head_bytes.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"#EXTM3U"):
+                return {
+                    "mode": "ytdlp",
+                    "yt": True,
+                    "quality": "best",
+                    "reason": "hls_magic",
+                    **extra_cd,
+                }
             if media_registry.looks_like_html_or_error_page(head_bytes):
                 return {
                     "mode": "ytdlp",

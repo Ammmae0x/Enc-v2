@@ -29,30 +29,33 @@ _MAX_EXTRACTOR_BODY_BYTES = 4 * 1024 * 1024
 
 
 class _BoundedResponseReader:
-    """Wrap a yt-dlp HTTP response handle so cumulative .read() calls cannot exceed limit bytes."""
+    """Wrap a yt-dlp HTTP response handle so cumulative reads cannot exceed limit bytes."""
 
     def __init__(self, inner: Any, limit: int = _MAX_EXTRACTOR_BODY_BYTES) -> None:
         self._inner = inner
         self._limit = int(limit)
         self._bytes_read = 0
 
-    def read(self, amt: int | None = None) -> bytes:
+    def _raise_limit(self) -> None:
+        self._close_inner()
+        raise ExtractorError(
+            f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
+            expected=True,
+        )
+
+    def _check_header_and_remaining(self) -> int:
         hdrs = getattr(self._inner, "headers", None)
         if hdrs is not None and hasattr(hdrs, "get"):
             cl_raw = str(hdrs.get("Content-Length") or hdrs.get("content-length") or "").strip()
-            if cl_raw.isdigit() and int(cl_raw) > self._limit:
-                self._close_inner()
-                raise ExtractorError(
-                    f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
-                    expected=True,
-                )
+            if cl_raw.isascii() and cl_raw.isdigit() and int(cl_raw) > self._limit:
+                self._raise_limit()
         remaining = self._limit - self._bytes_read
         if remaining < 0:
-            self._close_inner()
-            raise ExtractorError(
-                f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
-                expected=True,
-            )
+            self._raise_limit()
+        return remaining
+
+    def read(self, amt: int | None = None) -> bytes:
+        remaining = self._check_header_and_remaining()
         # A finite read must not consume a lookahead byte and discard it.
         # Probe past the limit only when the requested read would cross it.
         if amt == 0:
@@ -69,12 +72,31 @@ class _BoundedResponseReader:
             buf.extend(chunk)
         self._bytes_read += len(buf)
         if self._bytes_read > self._limit:
-            self._close_inner()
-            raise ExtractorError(
-                f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
-                expected=True,
-            )
+            self._raise_limit()
         return bytes(buf)
+
+    def readline(self, size: int | None = -1) -> bytes:
+        remaining = self._check_header_and_remaining()
+        if size == 0:
+            return b""
+        target = remaining + 1 if size is None or size < 0 else min(int(size), remaining + 1)
+        data = self._inner.readline(target)
+        if not data:
+            return b""
+        self._bytes_read += len(data)
+        if self._bytes_read > self._limit:
+            self._raise_limit()
+        return bytes(data)
+
+    def readinto(self, b: Any) -> int:
+        self._check_header_and_remaining()
+        with memoryview(b).cast("B") as view:
+            if view.nbytes == 0:
+                return 0
+            data = self.read(view.nbytes)
+            n = len(data)
+            view[:n] = data
+            return n
 
     def _close_inner(self) -> None:
         close_fn = getattr(self._inner, "close", None)
@@ -3190,27 +3212,36 @@ def _parse_non_drm_mpd(
     seen_urls: set[str] = set()
     rep_count = 0
 
+    _audio_codec_prefixes = (
+        "mp4a", "opus", "vorbis", "flac", "ac-3", "ec-3", "mp3", "aac", "alac", "dts",
+    )
+
     for period in root:
         if _xml_local(period.tag) != "Period":
             continue
         period_base = mpd_base
+        period_has_seg = False
         for p_child in period:
-            if _xml_local(p_child.tag) == "BaseURL" and (p_child.text or "").strip():
+            pln = _xml_local(p_child.tag)
+            if pln == "BaseURL" and (p_child.text or "").strip():
                 period_base = urllib.parse.urljoin(mpd_base, p_child.text.strip())
-                break
+            elif pln in ("SegmentTemplate", "SegmentList"):
+                period_has_seg = True
         for aset in period:
             if _xml_local(aset.tag) != "AdaptationSet":
                 continue
             aset_base = period_base
-            aset_has_seg = False
+            aset_has_seg = period_has_seg
             for a_child in aset:
                 ln = _xml_local(a_child.tag)
                 if ln == "BaseURL" and (a_child.text or "").strip():
                     aset_base = urllib.parse.urljoin(period_base, a_child.text.strip())
                 elif ln in ("SegmentTemplate", "SegmentList"):
                     aset_has_seg = True
-            aset_mime = str(aset.attrib.get("mimeType") or "").lower()
-            aset_ct = str(aset.attrib.get("contentType") or "").lower()
+            aset_mime = str(aset.attrib.get("mimeType") or "").lower().split(";", 1)[0].strip()
+            aset_ct = str(aset.attrib.get("contentType") or "").lower().strip()
+            if aset_ct in ("text", "image", "metadata") or aset_mime.startswith(("text/", "image/")) or aset_mime in ("application/ttml+xml", "application/x-subrip"):
+                continue
             for rep in aset:
                 if _xml_local(rep.tag) != "Representation":
                     continue
@@ -3235,14 +3266,25 @@ def _parse_non_drm_mpd(
                     continue
                 if cand_u in seen_urls or _is_ad_media_url(cand_u):
                     continue
+                rep_mime = str(rep.attrib.get("mimeType") or aset_mime).lower().split(";", 1)[0].strip()
+                rep_ct = str(rep.attrib.get("contentType") or aset_ct).lower().strip()
+                if rep_ct in ("text", "image", "metadata") or rep_mime.startswith(("text/", "image/")) or rep_mime in ("application/ttml+xml", "application/x-subrip"):
+                    continue
+                codecs = str(rep.attrib.get("codecs") or aset.attrib.get("codecs") or "").strip()
+                codec_parts = [c.strip().lower() for c in codecs.split(",") if c.strip()]
+                codecs_all_audio = bool(codec_parts) and all(
+                    c.startswith(_audio_codec_prefixes) for c in codec_parts
+                )
+                is_audio = rep_ct == "audio" or rep_mime.startswith("audio/") or codecs_all_audio
                 seen_urls.add(cand_u)
-                rep_mime = str(rep.attrib.get("mimeType") or aset_mime).lower()
-                is_audio = aset_ct == "audio" or rep_mime.startswith("audio/")
                 height = 0 if is_audio else _safe_height_int(rep.attrib.get("height"))
                 width = 0 if is_audio else _safe_height_int(rep.attrib.get("width"))
-                bw_raw = rep.attrib.get("bandwidth") or ""
-                tbr = round(int(bw_raw) / 1000.0, 2) if bw_raw.isdigit() and int(bw_raw) > 0 else None
-                codecs = str(rep.attrib.get("codecs") or "").strip()
+                bw_raw = str(rep.attrib.get("bandwidth") or "").strip()
+                tbr = (
+                    round(int(bw_raw) / 1000.0, 2)
+                    if bw_raw.isascii() and bw_raw.isdigit() and int(bw_raw) > 0
+                    else None
+                )
                 rep_id = str(rep.attrib.get("id") or len(direct_formats))
                 ext = _ext_from_name(cand_u, rep_mime, default="m4a" if is_audio else "mp4")
                 fmt: dict[str, Any] = {
@@ -4053,7 +4095,7 @@ class CoomerKemonoPostIE(_BoundedResponseMixin, InfoExtractor):
 
         qparams = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query, keep_blank_values=False))
         idx_raw = qparams.get("att", "").strip()
-        target_idx = int(idx_raw) if idx_raw.isdigit() else None
+        target_idx = int(idx_raw) if idx_raw.isascii() and idx_raw.isdigit() else None
 
         api_url = (
             f"https://{api_host}/api/v1/{urllib.parse.quote(service, safe='')}"
@@ -4085,7 +4127,8 @@ class CoomerKemonoPostIE(_BoundedResponseMixin, InfoExtractor):
 
         post_title = str(post.get("title") or post_id).strip()[:160]
         ts, ud = _parse_iso_timestamp(post.get("published") or post.get("added"))
-        canonical_post_url = f"https://{api_host}/{service}/user/{user_id}/post/{post_id}"
+        safe_user_seg = urllib.parse.quote(user_id, safe="%-._~")
+        canonical_post_url = f"https://{api_host}/{service}/user/{safe_user_seg}/post/{post_id}"
         namespaced_post_id = _archive_item_id(service, user_id, post_id)
 
         def _build_item(att: dict[str, str], idx: int) -> dict[str, Any]:
@@ -4196,7 +4239,8 @@ class CoomerKemonoProfileIE(_BoundedResponseMixin, InfoExtractor):
                     continue
                 post_title = str(post.get("title") or pid).strip()[:160]
                 ts, ud = _parse_iso_timestamp(post.get("published") or post.get("added"))
-                canon_post = f"https://{api_host}/{service}/user/{user_id}/post/{pid}"
+                safe_user_seg = urllib.parse.quote(user_id, safe="%-._~")
+                canon_post = f"https://{api_host}/{service}/user/{safe_user_seg}/post/{pid}"
                 for idx, att in enumerate(videos):
                     eid = _archive_item_id(service, user_id, pid, att_idx=idx, multi=len(videos) > 1)
                     if eid in seen_ids:
@@ -4371,10 +4415,13 @@ class ChibisafeAlbumIE(_BoundedResponseMixin, InfoExtractor):
         for fobj in files:
             if not isinstance(fobj, dict):
                 continue
-            raw_u = str(fobj.get("url") or "").strip()
+            raw_u = fobj.get("url")
+            raw_u = raw_u.strip() if isinstance(raw_u, str) else ""
             name = str(fobj.get("original") or fobj.get("name") or raw_u.rsplit("/", 1)[-1] or "").strip()
             mime = str(fobj.get("type") or fobj.get("mimetype") or "").strip()
-            if not raw_u or not _is_video_name(name or raw_u, mime):
+            name_path = urllib.parse.urlsplit(name).path.lower().strip()
+            name_non_video = "." in name_path and ("." + name_path.rsplit(".", 1)[-1]) in _NON_VIDEO_EXTS
+            if not raw_u or name_non_video or not (_is_video_name(name, mime) or _is_video_name(raw_u, mime)):
                 continue
             full_u = urllib.parse.urljoin(f"https://{host}/", raw_u)
             if not full_u.lower().startswith(("http://", "https://")) or full_u in seen:
@@ -4389,7 +4436,7 @@ class ChibisafeAlbumIE(_BoundedResponseMixin, InfoExtractor):
                 {
                     "id": fid,
                     "title": (name or fid)[:200],
-                    "ext": _ext_from_name(name or full_u, mime),
+                    "ext": _ext_from_name(raw_u if "." in raw_u.rsplit("/", 1)[-1] else name, mime),
                     "url": full_u,
                     "webpage_url": full_u,
                     "http_headers": {"Referer": f"https://{host}/"},
@@ -4438,6 +4485,12 @@ class ChibisafeAlbumIE(_BoundedResponseMixin, InfoExtractor):
             if not full_u.lower().startswith(("http://", "https://")) or full_u in seen:
                 continue
             if not _is_video_name(full_u):
+                continue
+            try:
+                full_u, _ = _validate_public_http_url(full_u)
+            except PermissionError:
+                continue
+            if full_u in seen:
                 continue
             seen.add(full_u)
             leaf = urllib.parse.unquote(urllib.parse.urlsplit(full_u).path.rsplit("/", 1)[-1] or album_id)
@@ -5338,7 +5391,8 @@ class PmvHavenIE(_BoundedResponseMixin, InfoExtractor):
 
         # HLS variants (exact dimensions/bandwidth/size reported by API).
         hls_added = False
-        for var in data.get("hlsVariants") or ():
+        raw_variants = data.get("hlsVariants")
+        for var in raw_variants if isinstance(raw_variants, list) else ():
             if not isinstance(var, dict):
                 continue
             p_url = str(var.get("playlistUrl") or "").strip()
@@ -5668,7 +5722,7 @@ class RexPornIE(_BoundedResponseMixin, InfoExtractor):
         data_id = attrs.get("data-id", "")
         server_node = attrs.get("data-n", "")
         raw_qualities = attrs.get("data-q", "")
-        if not data_id.isdigit() or not re.fullmatch(r"[A-Za-z0-9-]+", server_node) or not raw_qualities:
+        if not (data_id.isascii() and data_id.isdigit()) or not re.fullmatch(r"[A-Za-z0-9-]+", server_node) or not raw_qualities:
             raise ExtractorError("RexPorn player metadata is incomplete or invalid", expected=True)
 
         v_id_num = int(data_id)
@@ -5685,7 +5739,7 @@ class RexPornIE(_BoundedResponseMixin, InfoExtractor):
             res_low = res.lower()
             if not re.fullmatch(r"\d{3,4}p", res_low):
                 continue
-            if not exp.isdigit() or not re.fullmatch(r"[A-Za-z0-9_-]+", sig):
+            if not (exp.isascii() and exp.isdigit()) or not re.fullmatch(r"[A-Za-z0-9_-]+", sig):
                 continue
             height = int(res_low[:-1])
             if not (144 <= height <= 4320):

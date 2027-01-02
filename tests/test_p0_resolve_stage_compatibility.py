@@ -278,7 +278,7 @@ def test_pornhub_layout_change_on_pc_page_reports_json_layout_instead_of_tv_redi
             "https://www.pornhub.com/",
             "<html><body><h1>Welcome Home</h1></body></html>",
             "failed",
-            "redirect_missing_target",
+            "redirect_same_site_home",
             "redirect_check",
             False,
         ),
@@ -623,8 +623,8 @@ def test_pornhub_extractor_imports_cleanly_under_python_isolated_mode():
         (f"https://www.pornhub.com/login?viewkey={_SYNTHETIC_VK}", "<p>Sign in to watch</p>", "login_redirect"),
         (_SYNTHETIC_URL, '<div id="lockedPlayer">Locked video</div>', "login_redirect"),
         (_SYNTHETIC_URL, '<div class="loginModal">Sign in to watch</div>', "login_redirect"),
-        (f"https://unrelated.example.test/view_video.php?viewkey={_SYNTHETIC_VK}", "", "redirect_missing_target"),
-        ("https://www.pornhub.com/view_video.php?viewkey=syn0000000002", "", "redirect_missing_target"),
+        (f"https://unrelated.example.test/view_video.php?viewkey={_SYNTHETIC_VK}", "", "redirect_foreign_origin"),
+        ("https://www.pornhub.com/view_video.php?viewkey=syn0000000002", "", "redirect_wrong_video_identity"),
     ],
 )
 def test_stale_flashvars_never_override_visible_denial_or_wrong_video_identity(target, visible_notice, evidence):
@@ -659,3 +659,49 @@ def test_foreign_media_metadata_endpoint_is_not_called_with_first_party_headers(
         _run_pornhub_ie(yt_dlp, _SYNTHETIC_URL, responder)
     assert exc_info.value.enc_evidence_hint == "extractor_no_formats"
     assert calls == ["webpage"]
+
+
+@pytest.mark.parametrize(
+    ("target", "evidence"),
+    [
+        ("https://www.pornhub.com/?session=SECRET", "redirect_same_site_home"),
+        ("https://www.pornhub.com/view_video.php", "redirect_missing_video_id"),
+        ("https://www.pornhub.com/view_video.php?viewkey=other000001", "redirect_wrong_video_identity"),
+        ("https://foreign.example.test/view_video.php?viewkey=SECRET", "redirect_foreign_origin"),
+        ("http://www.pornhub.com/view_video.php?viewkey=SECRET", "redirect_unqualified_target"),
+        ("https://www.pornhub.com/other-private-path?session=SECRET", "redirect_noncanonical_route"),
+    ],
+)
+def test_redirect_target_subtype_is_actionable_and_never_exposes_location(target, evidence):
+    yt_dlp = pytest.importorskip("yt_dlp")
+    # The same neutral stale metadata is returned on each synthetic redirect.
+    # No target is fetched, and none can be used as a substitute video.
+    page = _public_flashvars_html()
+    calls = []
+
+    def responder(kind, req_url, kw):
+        calls.append(kind)
+        return page, _FakeUrlHandle(target)
+
+    with pytest.raises(yt_dlp.utils.ExtractorError) as exc_info:
+        _run_pornhub_ie(yt_dlp, _SYNTHETIC_URL, responder)
+    err = exc_info.value
+    assert err.enc_evidence_hint == evidence
+    assert err.enc_phase == "redirect_check"
+    assert calls == ["webpage"]
+    result = mr.classify_media_error(str(err), evidence_hint=err.enc_evidence_hint)
+    assert result["category"] == "failed" and result["evidence_code"] == evidence
+    assert "SECRET" not in json.dumps(result) and "foreign.example.test" not in json.dumps(result)
+    assert "other-private-path" not in json.dumps(result)
+
+
+def test_public_footer_policy_link_and_generic_title_are_not_access_denials():
+    yt_dlp = pytest.importorskip("yt_dlp")
+    page = _public_flashvars_html(title="Just a moment", extra_body="<footer>Age verification policy</footer>")
+
+    def responder(kind, req_url, kw):
+        assert kind == "webpage"
+        return page, _FakeUrlHandle(req_url)
+
+    info = _run_pornhub_ie(yt_dlp, _SYNTHETIC_URL, responder)
+    assert info["id"] == _SYNTHETIC_VK and info["formats"]

@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 580" width="1120" height="580" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <rect width="1120" height="580" fill="#f8fafc"/>
+  <rect x="0" y="0" width="1120" height="68" fill="#0f172a"/>
+  <text x="32" y="30" fill="#f8fafc" font-size="19" font-weight="700">Workstream A (P0): Resolve-Stage Compatibility &amp; Structured Diagnostics</text>
+  <text x="32" y="51" fill="#94a3b8" font-size="12">Measured offline on Python 3.12.16 + yt-dlp==2026.12.12 · Neutral synthetic fixtures only · Live Railway raw HTML &amp; IP geo-responses remain unverified</text>
+
+  <!-- Panel 1: Upstream Failure Funnel -->
+  <rect x="28" y="90" width="516" height="314" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.3"/>
+  <text x="48" y="119" fill="#0f172a" font-size="14" font-weight="700">Before (origin/main 1274506): Single Opaque Resolve Failure</text>
+  <text x="48" y="137" fill="#64748b" font-size="11">All 5 distinct resolve failures collapsed into ambiguous_missing_or_expired_text</text>
+
+  <rect x="48" y="154" width="234" height="40" rx="6" fill="#fef2f2" stroke="#fecaca"/>
+  <text x="60" y="171" fill="#991b1b" font-size="11" font-weight="700">Hidden &lt;template&gt; / modal DOM</text>
+  <text x="60" y="186" fill="#7f1d1d" font-size="10">Checked before flashvars → false error</text>
+
+  <rect x="48" y="202" width="234" height="40" rx="6" fill="#fef2f2" stroke="#fecaca"/>
+  <text x="60" y="219" fill="#991b1b" font-size="11" font-weight="700">Modern flashvars / layout shift</text>
+  <text x="60" y="234" fill="#7f1d1d" font-size="10">const/let/multiline → tv redirect mask</text>
+
+  <rect x="48" y="250" width="234" height="40" rx="6" fill="#fef2f2" stroke="#fecaca"/>
+  <text x="60" y="267" fill="#991b1b" font-size="11" font-weight="700">/video/get_media missing headers</text>
+  <text x="60" y="282" fill="#7f1d1d" font-size="10">No Origin/Referer on metadata API call</text>
+
+  <rect x="48" y="298" width="234" height="40" rx="6" fill="#fef2f2" stroke="#fecaca"/>
+  <text x="60" y="315" fill="#991b1b" font-size="11" font-weight="700">Redirect (age/geo/login/embed)</text>
+  <text x="60" y="330" fill="#7f1d1d" font-size="10">Single hedged string → no target split</text>
+
+  <rect x="48" y="346" width="234" height="40" rx="6" fill="#fef2f2" stroke="#fecaca"/>
+  <text x="60" y="363" fill="#991b1b" font-size="11" font-weight="700">RNKEY JS reload challenge</text>
+  <text x="60" y="378" fill="#7f1d1d" font-size="10">PhantomJS Popen → ssrf_blocked trap</text>
+
+  <!-- Arrows -->
+  <line x1="286" y1="174" x2="332" y2="258" stroke="#dc2626" stroke-width="1.4"/>
+  <line x1="286" y1="222" x2="332" y2="263" stroke="#dc2626" stroke-width="1.4"/>
+  <line x1="286" y1="270" x2="332" y2="268" stroke="#dc2626" stroke-width="1.4"/>
+  <line x1="286" y1="318" x2="332" y2="273" stroke="#dc2626" stroke-width="1.4"/>
+  <line x1="286" y1="366" x2="332" y2="278" stroke="#dc2626" stroke-width="1.4"/>
+
+  <rect x="336" y="218" width="190" height="106" rx="8" fill="#fff7ed" stroke="#fdba74" stroke-width="1.4"/>
+  <text x="431" y="241" text-anchor="middle" fill="#9a3412" font-size="11.5" font-weight="700">Opaque Production Log</text>
+  <text x="431" y="261" text-anchor="middle" fill="#7c2d12" font-size="10">stage=resolve http_status=none</text>
+  <text x="431" y="277" text-anchor="middle" fill="#7c2d12" font-size="10">evidence=ambiguous_missing...</text>
+  <text x="431" y="294" text-anchor="middle" fill="#b45309" font-size="10" font-weight="600">phase=MISSING · exc_class=MISSING</text>
+  <text x="431" y="312" text-anchor="middle" fill="#b91c1c" font-size="10" font-weight="700">17/18 offline fixtures FAIL</text>
+
+  <!-- Panel 2: After Hardened PornHubIE + Structured Diagnostics -->
+  <rect x="576" y="90" width="516" height="314" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.3"/>
+  <text x="596" y="119" fill="#0f172a" font-size="14" font-weight="700">After (PR 1): Hardened PornHubIE + Phase/Exception Telemetry</text>
+  <text x="596" y="137" fill="#64748b" font-size="11">Public media resolves cleanly; denied gates fail closed with exact phase &amp; class</text>
+
+  <rect x="596" y="154" width="476" height="40" rx="6" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <text x="610" y="171" fill="#166534" font-size="11" font-weight="700">1. Valid public pages (templates, const/let/multiline flashvars, /embed, get_media)</text>
+  <text x="610" y="186" fill="#14532d" font-size="10">Balanced JSON parser + visible-DOM check + first-party Origin/Referer → RESOLVE OK</text>
+
+  <rect x="596" y="202" width="476" height="40" rx="6" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="610" y="219" fill="#1e40af" font-size="11" font-weight="700">2. Statutory age-verification / geo-block / RNKEY challenge</text>
+  <text x="610" y="234" fill="#1e3a8a" font-size="10">No cookie fabrication or PhantomJS → age_verification_required / geo_blocked / js_wall</text>
+
+  <rect x="596" y="250" width="476" height="40" rx="6" fill="#fefce8" stroke="#fde68a"/>
+  <text x="610" y="267" fill="#854d0e" font-size="11" font-weight="700">3. Explicit /login gate vs layout change vs unexplained redirect</text>
+  <text x="610" y="282" fill="#713f12" font-size="10">cookie_required (login_redirect) | extractor_no_formats (json_layout) | redirect_missing_target</text>
+
+  <rect x="596" y="298" width="476" height="40" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="610" y="315" fill="#0f172a" font-size="11" font-weight="700">4. Sanitized worker → parent → Mongo/SQLite diagnostics</text>
+  <text x="610" y="330" fill="#334155" font-size="10">phase=&lt;allowlisted&gt; exc_class=&lt;safe&gt; · Masked in authorized_mode · 0 URL/secret leaks</text>
+
+  <rect x="596" y="346" width="476" height="40" rx="6" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="610" y="363" fill="#065f46" font-size="11.5" font-weight="700">Measured Offline Proof: 20/20 new tests PASS · 0 ResourceWarnings</text>
+  <text x="610" y="378" fill="#047857" font-size="10">Isolated python3 -I worker peak RSS: 39.02 MiB (limit 1024 MiB) · 4 MiB HTML cap enforced</text>
+
+  <!-- Footer: Safety & Verification Boundary -->
+  <rect x="28" y="424" width="1064" height="132" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.3"/>
+  <text x="48" y="450" fill="#0f172a" font-size="13" font-weight="700">Verification Boundary &amp; Preserved Production Invariants</text>
+  <text x="48" y="473" fill="#334155" font-size="11.2">• Reproduced offline: hidden-template error precedence, const/let/window/multiline/embedded-}; flashvars, missing get_media Origin/Referer, canonical /embed redirect, tv-fallback error masking, RNKEY PhantomJS spawn, and missing phase/exc_class diagnostics.</text>
+  <text x="48" y="494" fill="#334155" font-size="11.2">• Remains unverified: exact live HTML/redirect returned to Railway's production IP for the 4 historical incidents (no Railway access; recorded URLs were not fetched or published). Deploy logs will now print exact phase= and exc_class= without leaking URLs or bodies.</text>
+  <text x="48" y="515" fill="#334155" font-size="11.2">• Preserved invariants: yt-dlp==2026.12.12 pin, SSRF audit hook + parent authorization, strict TLS 1.2+ CERT_REQUIRED, zero fabricated login/age cookies, 4-failure anomaly brake (120s host cooldown + global multi-host guard), and all #1285/#1286/#1287 fixes.</text>
+  <text x="48" y="536" fill="#0f766e" font-size="11.2" font-weight="600">• Both single-video (PornHubIE) and playlist/profile (PornHubPlaylistIE, PornHubProfileIE) flows hardened under python3 -I isolated worker execution.</text>
+</svg>

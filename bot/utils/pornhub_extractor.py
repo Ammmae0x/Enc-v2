@@ -6,7 +6,10 @@ All HTTP traffic goes through the parent YoutubeDL instance's GuardedDL.urlopen(
 
 from __future__ import annotations
 
+import functools
 import html
+import json
+import operator
 import re
 import time
 import urllib.parse
@@ -16,6 +19,35 @@ from typing import Any
 from yt_dlp.extractor.common import InfoExtractor
 from yt_dlp.networking.exceptions import HTTPError as YdlHTTPError
 from yt_dlp.utils import ExtractorError
+
+try:
+    from yt_dlp.extractor.pornhub import (
+        PornHubIE as _UpstreamPornHubIE,
+        PornHubPlaylistIE as _UpstreamPornHubPlaylistIE,
+    )
+    from yt_dlp.utils import (
+        NO_DEFAULT,
+        clean_html,
+        determine_ext,
+        format_field,
+        int_or_none,
+        merge_dicts,
+        orderedSet,
+        remove_quotes,
+        remove_start,
+        url_or_none,
+    )
+    from yt_dlp.utils.traversal import find_elements, traverse_obj
+
+    _HAS_UPSTREAM_PORNHUB = True
+except ImportError:
+    _UpstreamPornHubIE = InfoExtractor  # type: ignore[assignment,misc]
+    _UpstreamPornHubPlaylistIE = InfoExtractor  # type: ignore[assignment,misc]
+    NO_DEFAULT = object()
+    clean_html = determine_ext = format_field = int_or_none = None  # type: ignore[assignment]
+    merge_dicts = orderedSet = remove_quotes = remove_start = url_or_none = None  # type: ignore[assignment]
+    find_elements = traverse_obj = None  # type: ignore[assignment]
+    _HAS_UPSTREAM_PORNHUB = False
 
 _PORNHUB_HOST_RE = r"pornhub(?:premium)?\.(?:com|net|org)"
 _PORNHUB_PROFILE_URL_RE = re.compile(
@@ -808,19 +840,769 @@ class PornHubProfileIE(InfoExtractor):
         )
 
 
+_MAX_VISIBLE_TEXT_CHARS = 65_536
+_MAX_FLASHVARS_SCAN_CHARS = 1_048_576
+_FLASHVARS_DECL_RE = re.compile(
+    r"(?:(?:var|let|const)\s+|window\s*\.\s*|window\s*\[\s*['\"])?"
+    r"flashvars_\d+(?:['\"]\s*\])?\s*=\s*(?=\{)",
+)
+_JS_CHALLENGE_PATTERNS = (
+    re.compile(r"<body\b[^>]+\bonload=[\"']go\(\)", re.IGNORECASE),
+    re.compile(r"document\.cookie\s*=\s*[\"']RNKEY=", re.IGNORECASE),
+    re.compile(r"document\.location\.reload\(\s*true\s*\)", re.IGNORECASE),
+)
+_HIDDEN_CLASS_TOKENS = frozenset(
+    {
+        "hidden",
+        "d-none",
+        "sr-only",
+        "visually-hidden",
+        "modal-backdrop",
+    }
+)
+_HIDDEN_STYLE_RE = re.compile(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b", re.IGNORECASE)
+_EMBED_PATH_RE = re.compile(r"^/embed/([A-Za-z0-9]{4,40})/?$", re.IGNORECASE)
+_AGE_PATH_TOKENS = (
+    "/age-verif",
+    "/age_verif",
+    "/agegate",
+    "/age-gate",
+    "/verify-age",
+    "/verify_age",
+    "/age-check",
+)
+_GEO_PATH_TOKENS = (
+    "/statement",
+    "/geo-block",
+    "/geoblock",
+    "/unavailable",
+    "/compliance",
+)
+_LOGIN_PATH_TOKENS = (
+    "/login",
+    "/signin",
+    "/sign-in",
+    "/authenticate",
+    "/premium/login",
+    "/front/authenticate",
+)
+_DISABLED_PATH_TOKENS = (
+    "/video/disabled",
+    "/disabled",
+    "/removed",
+    "/deleted",
+)
+
+
+def _raise_structured_extractor_error(
+    message: str,
+    *,
+    phase: str,
+    evidence_hint: str,
+    video_id: str | None = None,
+) -> None:
+    err = ExtractorError(message, expected=True, video_id=video_id)
+    err.enc_phase = phase
+    err.enc_evidence_hint = evidence_hint
+    raise err
+
+
+class _VisibleHtmlInspector(HTMLParser):
+    """Extract only visible page text and visible error/geo/lock markers, skipping hidden templates."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._ignore_depth = 0
+        self._hidden_depth = 0
+        self._err_depth = 0
+        self._err_buf: list[str] = []
+        self._text_parts: list[str] = []
+        self._text_len = 0
+        self.error_texts: list[str] = []
+        self.has_geo_blocked_el = False
+        self.has_locked_player = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        if tag_l in _IGNORE_TAGS:
+            self._ignore_depth += 1
+            return
+        if self._ignore_depth:
+            return
+
+        ad = {k.lower(): (v or "") for k, v in attrs}
+        classes = {c.lower() for c in ad.get("class", "").split() if c}
+        elem_id = ad.get("id", "").strip().lower()
+        style = ad.get("style", "")
+        is_hidden = (
+            "hidden" in ad
+            or ad.get("aria-hidden", "").strip().lower() == "true"
+            or bool(classes & _HIDDEN_CLASS_TOKENS)
+            or bool(_HIDDEN_STYLE_RE.search(style))
+        )
+
+        if self._hidden_depth:
+            if tag_l not in _VOID_TAGS:
+                self._hidden_depth += 1
+            return
+        if is_hidden:
+            if tag_l not in _VOID_TAGS:
+                self._hidden_depth = 1
+            return
+
+        if "geoblocked" in classes or "geo-blocked" in classes:
+            self.has_geo_blocked_el = True
+        if elem_id == "lockedplayer":
+            self.has_locked_player = True
+
+        if self._err_depth:
+            if tag_l not in _VOID_TAGS:
+                self._err_depth += 1
+        elif (
+            (tag_l == "div" and ("removed" in classes or "usermessagesection" in classes))
+            or (tag_l == "section" and "novideo" in classes)
+        ):
+            self._err_depth = 1
+            self._err_buf = []
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_l = tag.lower()
+        if tag_l in _IGNORE_TAGS:
+            if self._ignore_depth > 0:
+                self._ignore_depth -= 1
+            return
+        if self._ignore_depth or tag_l in _VOID_TAGS:
+            return
+        if self._hidden_depth:
+            self._hidden_depth -= 1
+            return
+        if self._err_depth:
+            self._err_depth -= 1
+            if self._err_depth <= 0:
+                joined = " ".join("".join(self._err_buf).split()).strip()
+                if joined:
+                    self.error_texts.append(joined[:240])
+                self._err_buf = []
+
+    def handle_data(self, data: str) -> None:
+        if self._ignore_depth or self._hidden_depth or not data:
+            return
+        if self._err_depth and len(self._err_buf) < 64:
+            self._err_buf.append(data)
+        if self._text_len < _MAX_VISIBLE_TEXT_CHARS:
+            remaining = _MAX_VISIBLE_TEXT_CHARS - self._text_len
+            chunk = data[:remaining]
+            self._text_parts.append(chunk)
+            self._text_len += len(chunk)
+
+    @property
+    def visible_text(self) -> str:
+        return " ".join("".join(self._text_parts).split()).strip()
+
+
+def _extract_balanced_json_object(text: str, start: int) -> str | None:
+    if start < 0 or start >= len(text) or text[start] != "{":
+        return None
+    end_limit = min(len(text), start + _MAX_FLASHVARS_SCAN_CHARS)
+    depth = 0
+    in_str: str | None = None
+    escaped = False
+    for idx in range(start, end_limit):
+        ch = text[idx]
+        if in_str is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+            continue
+        if ch in ('"', "'"):
+            in_str = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : idx + 1]
+    return None
+
+
+def _extract_flashvars_dict(webpage: str) -> dict[str, Any]:
+    """Extract PornHub flashvars JSON supporting var/let/const/window declarations and multiline JSON."""
+    if not webpage:
+        return {}
+    decoder = json.JSONDecoder()
+    for match in _FLASHVARS_DECL_RE.finditer(webpage):
+        brace_idx = match.end()
+        try:
+            parsed, _ = decoder.raw_decode(webpage, brace_idx)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            raw_obj = _extract_balanced_json_object(webpage, brace_idx)
+            if raw_obj:
+                try:
+                    parsed = json.loads(raw_obj)
+                    if isinstance(parsed, dict):
+                        return parsed
+                except json.JSONDecodeError:
+                    continue
+    return {}
+
+
+def _is_matching_pornhub_video_url(final_url: str, video_id: str, host: str) -> bool:
+    """Require the same HTTPS source site, canonical video route and exact identity."""
+    if not final_url or not video_id:
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(final_url)
+        hostname = (parsed.hostname or "").lower().rstrip(".")
+        if (parsed.scheme.lower() != "https" or parsed.port not in (None, 443)
+                or parsed.username is not None or parsed.password is not None
+                or not (hostname == host or hostname.endswith("." + host))):
+            return False
+    except ValueError:
+        return False
+    target = video_id.strip().lower()
+    keys = [val.strip().lower() for key, val in urllib.parse.parse_qsl(parsed.query)
+            if key.lower() == "viewkey"]
+    if keys and any(key != target for key in keys):
+        return False
+    if parsed.path.lower().rstrip("/") in ("/view_video.php", "/video/show"):
+        return bool(keys)
+    embed_m = _EMBED_PATH_RE.match(parsed.path)
+    return bool(embed_m and embed_m.group(1).lower() == target)
+
+
+def _check_pornhub_page(final_url: str, webpage: str, video_id: str, host: str) -> bool:
+    """Visible access decisions always outrank cached or stale media metadata."""
+    inspector = _VisibleHtmlInspector()
+    inspector.feed(webpage or "")
+    inspector.close()
+    msg, phase, hint = _classify_pornhub_redirect_or_block(final_url, webpage, inspector)
+    if hint != "redirect_missing_target":
+        _raise_structured_extractor_error(msg, phase=phase, evidence_hint=hint, video_id=video_id)
+    if inspector.has_locked_player:
+        _raise_structured_extractor_error(
+            "Video is locked", phase="metadata_missing", evidence_hint="login_redirect", video_id=video_id,
+        )
+    return _is_matching_pornhub_video_url(final_url, video_id, host)
+
+
+def _classify_pornhub_redirect_or_block(
+    final_url: str,
+    webpage: str,
+    inspector: _VisibleHtmlInspector | None = None,
+) -> tuple[str, str, str]:
+    """Classify a redirected or blocked PornHub HTML page without leaking URLs or raw bodies."""
+    if inspector is None:
+        inspector = _VisibleHtmlInspector()
+        inspector.feed(webpage or "")
+        inspector.close()
+
+    parsed = urllib.parse.urlsplit(str(final_url or ""))
+    path = parsed.path.lower()
+    visible_low = inspector.visible_text.lower()
+    err_joined = " ".join(inspector.error_texts).strip()
+    err_low = err_joined.lower()
+
+    if any(p.search(webpage or "") for p in _JS_CHALLENGE_PATTERNS) or any(
+        tok in visible_low
+        for tok in ("verify you are human", "just a moment", "attention required", "checking your browser")
+    ):
+        return (
+            "Protected by a JavaScript/anti-bot challenge",
+            "page_fetch",
+            "bot_challenge_redirect",
+        )
+
+    if any(tok in path for tok in _AGE_PATH_TOKENS) or any(
+        tok in visible_low
+        for tok in (
+            "age verification",
+            "verify your age",
+            "confirm your age",
+            "prove your age",
+            "age-verification",
+        )
+    ):
+        return (
+            "Redirected to age verification page",
+            "redirect_check",
+            "age_verification_redirect",
+        )
+
+    geo_visible = inspector.has_geo_blocked_el or any(
+        tok in visible_low
+        for tok in (
+            "unavailable in your country",
+            "not available in your country",
+            "unavailable in your state",
+            "not available in your state",
+            "unavailable in your region",
+            "blocked in your country",
+            "blocked in your state",
+            "compliance with local law",
+        )
+    )
+    if geo_visible or (
+        any(tok in path for tok in _GEO_PATH_TOKENS)
+        and any(tok in visible_low for tok in ("country", "state", "region", "jurisdiction", "law"))
+    ):
+        return (
+            "Redirected to geo-restricted compliance notice",
+            "redirect_check",
+            "geo_blocked_redirect",
+        )
+
+    if any(tok in path for tok in _LOGIN_PATH_TOKENS) or any(
+        tok in visible_low
+        for tok in (
+            "sign in to watch",
+            "log in to watch",
+            "log in to view",
+            "sign in to view",
+            "only available for registered users",
+            "registered users only",
+            "login required",
+            "must be logged in",
+        )
+    ):
+        return (
+            "Redirected to login page; authentication required",
+            "redirect_check",
+            "login_redirect",
+        )
+
+    if err_joined or (
+        any(tok in path for tok in _DISABLED_PATH_TOKENS)
+        and any(tok in visible_low for tok in ("removed", "deleted", "disabled", "no longer available"))
+    ):
+        if any(tok in err_low for tok in ("unavailable in your country", "unavailable in your state", "geo")):
+            return (
+                "Video unavailable in this region",
+                "metadata_missing",
+                "geo_blocked_redirect",
+            )
+        if any(tok in err_low for tok in ("registered users", "sign in", "log in", "private")):
+            return (
+                "Video requires account login",
+                "metadata_missing",
+                "login_redirect",
+            )
+        return (
+            "Video unavailable or disabled",
+            "metadata_missing",
+            "source_removed_notice",
+        )
+
+    return (
+        "Redirected away from video page without playable metadata",
+        "redirect_check",
+        "redirect_missing_target",
+    )
+
+
+class _HardenedPornHubBaseMixin:
+    """Shared SSRF/memory/policy hardening for single-video and playlist PornHub extractors."""
+
+    _logged_in = False
+
+    def _request_webpage(self, *args: Any, **kwargs: Any) -> Any:
+        resp = InfoExtractor._request_webpage(self, *args, **kwargs)
+        if resp is None or resp is False:
+            return resp
+        return _BoundedWebpageReader(resp, limit=_MAX_PORNHUB_HTML_BYTES)
+
+    def _set_age_cookies(self, host: str) -> None:
+        """Never fabricate age-verification or disclaimer cookies for a source."""
+        return None
+
+    def _download_webpage_handle(self, *args: Any, **kwargs: Any) -> Any:
+        ret = InfoExtractor._download_webpage_handle(self, *args, **kwargs)
+        if not ret:
+            return ret
+        webpage, urlh = ret
+        if isinstance(webpage, str) and any(p.search(webpage) for p in _JS_CHALLENGE_PATTERNS):
+            _raise_structured_extractor_error(
+                "Protected by JavaScript/anti-bot challenge (RNKEY reload required)",
+                phase="page_fetch",
+                evidence_hint="bot_challenge_redirect",
+            )
+        return webpage, urlh
+
+
+class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
+    """Hardened PornHub single-video extractor with accurate redirect/layout diagnostics."""
+
+    IE_NAME = "PornHub"
+
+    def _real_extract(self, url: str) -> dict[str, Any]:
+        mobj = self._match_valid_url(url)
+        host = (mobj.group("host") or "pornhub.com").lower().removeprefix("www.")
+        video_id = mobj.group("id")
+
+        self._login(host)
+        self._set_age_cookies(host)
+
+        req_url = f"https://www.{host}/view_video.php?viewkey={video_id}"
+        webpage, urlh = self._download_webpage_handle(
+            req_url,
+            video_id,
+            "Downloading pc webpage",
+            impersonate=True,
+        )
+        final_url = str(getattr(urlh, "url", "") or req_url)
+
+        # A visible refusal or non-canonical target cannot be made public by
+        # stale media metadata. Hidden template noise is ignored by the inspector.
+        if not _check_pornhub_page(final_url, webpage, video_id, host):
+            _raise_structured_extractor_error(
+                "Redirected away from the requested video page", phase="redirect_check",
+                evidence_hint="redirect_missing_target", video_id=video_id,
+            )
+        flashvars = _extract_flashvars_dict(webpage)
+        link_url = flashvars.get("link_url")
+        if link_url and (not isinstance(link_url, str) or not _is_matching_pornhub_video_url(
+            link_url, video_id, host
+        )):
+            _raise_structured_extractor_error(
+                "Metadata does not identify the requested video", phase="metadata_missing",
+                evidence_hint="redirect_missing_target", video_id=video_id,
+            )
+
+        video_urls: list[tuple[str, int | None]] = []
+        video_urls_set: set[str] = set()
+        subtitles: dict[str, list[dict[str, str]]] = {}
+
+        if flashvars:
+            subtitle_url = url_or_none(flashvars.get("closedCaptionsFile"))
+            if subtitle_url:
+                subtitles.setdefault("en", []).append({"url": subtitle_url, "ext": "srt"})
+            thumbnail = flashvars.get("image_url")
+            duration = int_or_none(flashvars.get("video_duration"))
+            media_definitions = flashvars.get("mediaDefinitions")
+            if isinstance(media_definitions, list):
+                for definition in media_definitions:
+                    if not isinstance(definition, dict):
+                        continue
+                    video_url = definition.get("videoUrl")
+                    if not video_url or not isinstance(video_url, str) or video_url in video_urls_set:
+                        continue
+                    video_urls_set.add(video_url)
+                    video_urls.append((video_url, int_or_none(definition.get("quality"))))
+        else:
+            thumbnail, duration = None, None
+
+        def extract_js_vars(page_html: str, pattern: str, default: Any = NO_DEFAULT) -> dict[str, str]:
+            assignments = self._search_regex(pattern, page_html, "encoded url", default=default)
+            if not assignments:
+                return {}
+            js_vars: dict[str, str] = {}
+
+            def parse_js_value(inp: str) -> str:
+                inp = re.sub(r"/\*(?:(?!\*/).)*?\*/", "", inp)
+                if "+" in inp:
+                    return functools.reduce(operator.concat, map(parse_js_value, inp.split("+")))
+                inp = inp.strip()
+                if inp in js_vars:
+                    return js_vars[inp]
+                return remove_quotes(inp)
+
+            for assn in assignments.split(";"):
+                assn = assn.strip()
+                if not assn or "=" not in assn:
+                    continue
+                assn = re.sub(r"^(?:var|let|const)\s+", "", assn)
+                vname, value = assn.split("=", 1)
+                js_vars[vname.strip()] = parse_js_value(value)
+            return js_vars
+
+        def add_video_url(video_url: Any) -> None:
+            v_url = url_or_none(video_url)
+            if not v_url or v_url in video_urls_set:
+                return
+            video_urls.append((v_url, None))
+            video_urls_set.add(v_url)
+
+        def parse_quality_items(quality_items: str) -> None:
+            q_items = self._parse_json(quality_items, video_id, fatal=False)
+            if not isinstance(q_items, list):
+                return
+            for item in q_items:
+                if isinstance(item, dict):
+                    add_video_url(item.get("url"))
+
+        if not video_urls:
+            format_prefixes = ("media", "quality", "qualityItems")
+            js_vars = extract_js_vars(
+                webpage,
+                r"(var\s+(?:{})_.+)".format("|".join(format_prefixes)),
+                default=None,
+            )
+            if js_vars:
+                for key, format_url in js_vars.items():
+                    if key.startswith(format_prefixes[-1]):
+                        parse_quality_items(format_url)
+                    elif any(key.startswith(p) for p in format_prefixes[:2]):
+                        add_video_url(format_url)
+
+        for dl_m in re.finditer(
+            r'<a[^>]+\bclass=["\']downloadBtn\b[^>]+\bhref=(["\'])(?P<url>(?:(?!\1).)+)\1',
+            webpage,
+        ):
+            add_video_url(dl_m.group("url"))
+
+        if not video_urls:
+            # Bounded legacy TV layout fallback: never let a TV redirect mask a PC layout defect.
+            try:
+                self._set_cookie(host, "platform", "tv")
+                tv_page, tv_urlh = self._download_webpage_handle(
+                    req_url,
+                    video_id,
+                    "Downloading tv webpage",
+                    impersonate=True,
+                )
+                tv_final = str(getattr(tv_urlh, "url", "") or "")
+                if _check_pornhub_page(tv_final, tv_page, video_id, host):
+                    tv_vars = extract_js_vars(tv_page, r"(var.+?mediastring.+?)</script>", default=None)
+                    if isinstance(tv_vars, dict) and tv_vars.get("mediastring"):
+                        add_video_url(tv_vars["mediastring"])
+            except ExtractorError as exc:
+                if getattr(exc, "enc_evidence_hint", "") not in ("", "redirect_missing_target"):
+                    raise
+
+        if not video_urls:
+            _raise_structured_extractor_error(
+                "Unable to extract playable flashvars or media definitions from video page (layout changed)",
+                phase="json_layout",
+                evidence_hint="json_layout_changed",
+                video_id=video_id,
+            )
+
+        title = (
+            self._html_search_meta("twitter:title", webpage, default=None)
+            or self._html_search_regex(
+                (
+                    r'(?s)<h1[^>]+class=["\']title["\'][^>]*>(?P<title>.+?)</h1>',
+                    r'<div[^>]+data-video-title=(["\'])(?P<title>(?:(?!\1).)+)\1',
+                    r'shareTitle["\']\s*[=:]\s*(["\'])(?P<title>(?:(?!\1).)+)\1',
+                ),
+                webpage,
+                "title",
+                default=None,
+                group="title",
+            )
+            or (str(flashvars.get("video_title") or "").strip() if flashvars else "")
+            or video_id
+        )
+
+        # Build first-party Origin/Referer headers aligned with the resolved page origin.
+        base_headers = self._get_headers(host)
+        parsed_final = urllib.parse.urlsplit(final_url)
+        final_host = (parsed_final.hostname or "").lower()
+        if parsed_final.scheme.lower() == "https" and re.search(rf"(?:^|\.){_PORNHUB_HOST_RE}$", final_host):
+            first_party_origin = f"https://{final_host}"
+            first_party_referer = f"{first_party_origin}/view_video.php?viewkey={video_id}"
+        else:
+            first_party_origin = base_headers["Origin"]
+            first_party_referer = base_headers["Referer"]
+        api_headers = {
+            "Origin": first_party_origin,
+            "Referer": first_party_referer,
+            "Accept": "application/json, text/javascript, */*; q=0.01",
+            "X-Requested-With": "XMLHttpRequest",
+        }
+
+        upload_date = None
+        formats: list[dict[str, Any]] = []
+
+        def add_format(format_url: str, height: int | None = None) -> None:
+            headers = self._get_headers(host)
+            ext = determine_ext(format_url)
+            if ext == "mpd":
+                formats.extend(
+                    self._extract_mpd_formats(
+                        format_url, video_id, mpd_id="dash", fatal=False, headers=headers
+                    )
+                )
+                return
+            if ext == "m3u8":
+                formats.extend(
+                    self._extract_m3u8_formats(
+                        format_url,
+                        video_id,
+                        "mp4",
+                        entry_protocol="m3u8_native",
+                        m3u8_id="hls",
+                        fatal=False,
+                        headers=headers,
+                    )
+                )
+                return
+            if not height:
+                height = int_or_none(
+                    self._search_regex(r"(?P<height>\d+)[pP]?_\d+[kK]", format_url, "height", default=None)
+                )
+            formats.append(
+                {
+                    "url": format_url,
+                    "format_id": format_field(height, None, "%dp"),
+                    "height": height,
+                }
+            )
+
+        for video_url, height in video_urls:
+            if not upload_date:
+                upload_date = self._search_regex(r"/(\d{6}/\d{2})/", video_url, "upload data", default=None)
+                if upload_date:
+                    upload_date = upload_date.replace("/", "")
+            if "/video/get_media" in video_url:
+                # The JSON metadata route is first-party only. Never forward
+                # origin/referer headers to a page-supplied foreign endpoint.
+                try:
+                    media_target = urllib.parse.urlsplit(video_url)
+                    if (media_target.scheme != "https" or media_target.port not in (None, 443)
+                            or media_target.username is not None or media_target.password is not None
+                            or (media_target.hostname or "").lower() != urllib.parse.urlsplit(first_party_origin).hostname
+                            or media_target.path != "/video/get_media"):
+                        continue
+                except ValueError:
+                    continue
+                medias = self._download_json(
+                    video_url,
+                    video_id,
+                    fatal=False,
+                    headers=api_headers,
+                    impersonate=True,
+                )
+                if isinstance(medias, list):
+                    for media in medias:
+                        if not isinstance(media, dict):
+                            continue
+                        media_url = url_or_none(media.get("videoUrl"))
+                        if not media_url:
+                            continue
+                        add_format(media_url, int_or_none(media.get("quality")))
+                continue
+            add_format(video_url, height)
+
+        if not formats:
+            _raise_structured_extractor_error(
+                "No playable video formats were found in source metadata",
+                phase="no_formats",
+                evidence_hint="extractor_no_formats",
+                video_id=video_id,
+            )
+
+        model_profile = (
+            self._search_json(r"var\s+MODEL_PROFILE\s*=", webpage, "model profile", video_id, fatal=False)
+            or {}
+        )
+        video_uploader = (
+            self._html_search_regex(
+                r'(?s)From:&nbsp;.+?<(?:a\b[^>]+\bhref=["\']/(?:(?:user|channel)s|model|pornstar)/|span\b[^>]+\bclass=["\']username)[^>]+>(.+?)<',
+                webpage,
+                "uploader",
+                default=None,
+            )
+            or model_profile.get("username")
+        )
+
+        def extract_vote_count(kind: str, name: str) -> int | None:
+            return self._extract_count(
+                (
+                    rf'<span[^>]+\bclass="votes{kind}"[^>]*>([\d,\.]+)</span>',
+                    rf'<span[^>]+\bclass=["\']votes{kind}["\'][^>]*\bdata-rating=["\'](\d+)',
+                ),
+                webpage,
+                name,
+            )
+
+        view_count = self._extract_count(r'<span class="count">([\d,\.]+)</span> [Vv]iews', webpage, "view")
+        like_count = extract_vote_count("Up", "like")
+        dislike_count = extract_vote_count("Down", "dislike")
+        comment_count = self._extract_count(r"All Comments\s*<span>\(([\d,.]+)\)", webpage, "comment")
+
+        info = self._search_json_ld(webpage, video_id, default={})
+        info["description"] = None
+
+        return merge_dicts(
+            {
+                "id": video_id,
+                "uploader": video_uploader,
+                "uploader_id": remove_start(model_profile.get("modelProfileLink"), "/model/"),
+                "upload_date": upload_date,
+                "title": title,
+                "thumbnail": thumbnail,
+                "duration": duration,
+                "view_count": view_count,
+                "like_count": like_count,
+                "dislike_count": dislike_count,
+                "comment_count": comment_count,
+                "formats": formats,
+                "age_limit": 18,
+                **traverse_obj(
+                    webpage,
+                    {
+                        "tags": ({find_elements(attr="data-label", value="tag")}, ..., {clean_html}),
+                        "categories": ({find_elements(attr="data-label", value="category")}, ..., {clean_html}),
+                        "cast": ({find_elements(attr="data-label", value="pornstar")}, ..., {clean_html}),
+                    },
+                ),
+                "subtitles": subtitles,
+                "http_headers": base_headers,
+            },
+            info,
+        )
+
+
+class PornHubPlaylistIE(_HardenedPornHubBaseMixin, _UpstreamPornHubPlaylistIE):
+    """Hardened PornHub playlist extractor preserving HTTPS URLs and JS-challenge fail-closed behavior."""
+
+    IE_NAME = "PornHubPlaylist"
+
+    def _extract_entries(self, webpage: str, host: str) -> list[dict[str, Any]]:
+        container = self._search_regex(
+            r'(?s)(<div[^>]+class=["\']container.+)',
+            webpage,
+            "container",
+            default=webpage,
+        )
+        return [
+            self.url_result(
+                f"https://www.{host}/{video_url}",
+                PornHubIE.ie_key(),
+                video_title=item_title,
+            )
+            for video_url, item_title in orderedSet(
+                re.findall(
+                    r'href="/?(view_video\.php\?[^"]*\bviewkey=[A-Za-z0-9]+[^"]*)"[^>]*\s+title="([^"]+)"',
+                    container,
+                )
+            )
+        ]
+
+
 def register_pornhub_extractor(ydl: Any) -> list[InfoExtractor]:
-    """Prepend hardened PornHubProfileIE ahead of yt-dlp's built-in PornHub list extractors."""
-    inst = PornHubProfileIE(ydl)
+    """Register hardened PornHub video, playlist, and profile extractors ahead of built-ins."""
+    registered: list[InfoExtractor] = []
+    if _HAS_UPSTREAM_PORNHUB:
+        registered.extend([PornHubIE(ydl), PornHubPlaylistIE(ydl)])
+    registered.append(PornHubProfileIE(ydl))
+    key_set = {inst.ie_key() for inst in registered}
     ies = getattr(ydl, "_ies", None)
     if isinstance(ies, dict):
-        new_ies = {inst.ie_key(): inst}
+        new_ies = {inst.ie_key(): inst for inst in registered}
         for key, val in ies.items():
-            if key != inst.ie_key():
+            if key not in key_set:
                 new_ies[key] = val
         ydl._ies = new_ies
     elif isinstance(ies, list):
-        ydl._ies = [inst] + [ie for ie in ies if ie.ie_key() != inst.ie_key()]
+        ydl._ies = registered + [ie for ie in ies if ie.ie_key() not in key_set]
     if hasattr(ydl, "_ies_instances") and isinstance(ydl._ies_instances, dict):
-        ydl._ies_instances[inst.ie_key()] = inst
-        inst.set_downloader(ydl)
-    return [inst]
+        for inst in registered:
+            ydl._ies_instances[inst.ie_key()] = inst
+            inst.set_downloader(ydl)
+    return registered

@@ -38,6 +38,12 @@ def _mock_sample_profile(path, base):
     return result
 
 
+async def _mock_packet_witness(path, *_args, file_bytes, **_kwargs):
+    """Only existing synthetic file/quality orchestration tests use this stand-in."""
+    assert Path(path).stat().st_size == file_bytes
+    return max(1, file_bytes - 2)
+
+
 @pytest.mark.parametrize(("changes", "expected"), [
     ({}, 36), ({"fps": 30}, 38), ({"fps": 25}, 38), ({"fps": 60}, 42),
     ({"width": 1920, "height": 1080, "vcodec": "h264", "pix_fmt": "yuv420p", "fps": 25}, 38),
@@ -2130,6 +2136,11 @@ def test_native720_hevc8_full_bt709_direct_is_limited_to_reference26(full):
     (True, "psnr", "rejected", "local_psnr", 1, 0),
     (True, "full", "rejected", "local_full_quality", 1, 1),
     (True, "metrics", "inconclusive", "full_quality_unavailable", 1, 1),
+    (True, "payload", "rejected", "sample_packet_size", 1, 1),
+    (True, "packet_unavailable", "inconclusive", "sample_packet_unavailable", 1, 1),
+    (True, "packet_tamper", "inconclusive", "candidate_changed", 1, 1),
+    (True, "packet_memory", "inconclusive", "memory_headroom", 1, 1),
+    (True, "packet_source_changed", "inconclusive", "source_changed", 1, 1),
     (True, "memory", "inconclusive", "memory_headroom", 0, 0),
     (True, "candidate_color_missing", "inconclusive", "display_color_unverified", 0, 0),
     (True, "stage_color_missing", "inconclusive", "display_color_unverified", 0, 0),
@@ -2169,6 +2180,23 @@ async def test_quality_first_ignores_time_only_and_still_requires_full_fidelity(
     if fault == "metrics":
         fidelity.side_effect = TimeoutError("controlled full metric timeout")
     monkeypatch.setattr(preview, "_full_quality_window", fidelity)
+
+    async def packets(path, *_args, **_kwargs):
+        candidate = Path(path).name == "candidate.mkv"
+        if candidate and fault == "packet_unavailable":
+            raise ValueError("missing packets")
+        if candidate and fault == "packet_tamper":
+            Path(path).write_bytes(b"z" * 9)
+        if fault == "packet_memory":
+            raise preview.ProbeHeadroomError("controlled packet probe memory denial")
+        if fault == "packet_source_changed":
+            source.write_bytes(b"changed")
+        if fault == "payload":
+            return 8 if candidate else 6  # smaller file, larger payload
+        return 7 if candidate else 8
+
+    packet_probe = AsyncMock(side_effect=packets)
+    monkeypatch.setattr(preview, "_sample_video_packet_bytes", packet_probe, raising=False)
     report = await preview.run_av1_adaptive_preview(
         source, workspace, runner=AsyncMock(), probe_profile=AsyncMock(return_value=original),
         full=False, quality_first=quality_first,
@@ -2182,6 +2210,24 @@ async def test_quality_first_ignores_time_only_and_still_requires_full_fidelity(
     if status == "quality_size_sample_evidence":
         assert len(report["findings"]) == 3 and report["observed_projected_net_saving_seconds"] < 0
         assert "not admitted" in rendered and "Quality-first" in rendered
+        assert all((r["reference_packet_bytes"], r["candidate_packet_bytes"]) == (8, 7)
+                   for r in report["findings"])
+        assert packet_probe.await_count == 6
+        assert "video packet bytes" in rendered.lower()
+    elif fault == "payload":
+        assert report["findings"][0]["reference_packet_bytes"] == 6
+        assert report["findings"][0]["candidate_packet_bytes"] == 8
+        assert packet_probe.await_count == 2
+    elif fault in ("packet_tamper", "packet_source_changed"):
+        assert not report["findings"]
+        assert packet_probe.await_count == (2 if fault == "packet_tamper" else 1)
+    elif fault == "packet_memory":
+        assert packet_probe.await_count == 1
+    elif fault == "packet_unavailable":
+        assert packet_probe.await_count == 2
+        assert "reference_packet_bytes" not in report["findings"][0]
+    else:
+        packet_probe.assert_not_awaited()  # skip optional packet probes after earlier rejection
     if not quality_first:
         assert "Quality-first" not in rendered
 
@@ -2247,6 +2293,7 @@ async def test_quality_first_selects_p5_only_for_exact_native480(monkeypatch, tm
         return _mock_sample_profile(path, source), (0, 1, 2)
     monkeypatch.setattr(preview, "_run_bounded", bounded)
     monkeypatch.setattr(preview, "_sample_witness", witness)
+    monkeypatch.setattr(preview, "_sample_video_packet_bytes", _mock_packet_witness)
     scout = AsyncMock(return_value={"status": "full_evidence_required"})
     full_scout = AsyncMock(return_value={"status": "full_sample_passed", "weak_frames": 0})
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
@@ -2337,6 +2384,7 @@ async def test_quality_first_motion_size_retry_is_first_window_only_and_full_gat
         return _mock_sample_profile(path, source), (0, 1, 2)
     monkeypatch.setattr(preview, "_run_bounded", bounded)
     monkeypatch.setattr(preview, "_sample_witness", witness)
+    monkeypatch.setattr(preview, "_sample_video_packet_bytes", _mock_packet_witness)
     scout = AsyncMock(return_value={"status": "full_evidence_required"})
     full_result = {"status": "rejected" if fault in ("first_quality", "retry_quality", "original_quality", "original_banding", "relative_original_banding")
                    else "full_sample_passed", "weak_frames": 0}
@@ -2651,6 +2699,7 @@ async def test_quality_first_native720_stages_original_and_preserves_full_gate(m
 
     monkeypatch.setattr(preview, "_run_bounded", bounded)
     monkeypatch.setattr(preview, "_sample_witness", witness)
+    monkeypatch.setattr(preview, "_sample_video_packet_bytes", _mock_packet_witness)
     scout = AsyncMock(return_value={"status": "full_evidence_required"})
     full_scout = AsyncMock(side_effect=full_gate)
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
@@ -2875,6 +2924,7 @@ async def test_quality_first_native720_h264_ref28_h2_tf0_preserves_stage_and_ful
 
     monkeypatch.setattr(preview, "_run_bounded", bounded)
     monkeypatch.setattr(preview, "_sample_witness", witness)
+    monkeypatch.setattr(preview, "_sample_video_packet_bytes", _mock_packet_witness)
     scout = AsyncMock(return_value={"status": "full_evidence_required"})
     full_scout = AsyncMock(side_effect=full_gate)
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
@@ -3035,6 +3085,7 @@ async def test_quality_first_native720_h264_ref26_h2_tf0_p2_preserves_stage_and_
 
     monkeypatch.setattr(preview, "_run_bounded", bounded)
     monkeypatch.setattr(preview, "_sample_witness", witness)
+    monkeypatch.setattr(preview, "_sample_video_packet_bytes", _mock_packet_witness)
     scout = AsyncMock(return_value={"status": "full_evidence_required"})
     full_scout = AsyncMock(side_effect=full_gate)
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
@@ -3274,6 +3325,7 @@ async def test_quality_first_native720_h264_ref28_60_preserves_stage_and_full_ga
 
     monkeypatch.setattr(preview, "_run_bounded", bounded)
     monkeypatch.setattr(preview, "_sample_witness", witness)
+    monkeypatch.setattr(preview, "_sample_video_packet_bytes", _mock_packet_witness)
     scout = AsyncMock(return_value={"status": "full_evidence_required"})
     full_scout = AsyncMock(side_effect=full_gate)
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
@@ -3461,6 +3513,7 @@ async def test_quality_first_native720_h264_ref26_60_preserves_stage_and_full_ga
 
     monkeypatch.setattr(preview, "_run_bounded", bounded)
     monkeypatch.setattr(preview, "_sample_witness", witness)
+    monkeypatch.setattr(preview, "_sample_video_packet_bytes", _mock_packet_witness)
     scout = AsyncMock(return_value={"status": "full_evidence_required"})
     full_scout = AsyncMock(side_effect=full_gate)
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
@@ -3584,6 +3637,7 @@ async def test_quality_first_h264_ref28_60_size_retry_first_window_only(
         return _mock_sample_profile(path, source), (0, 1, 2)
     monkeypatch.setattr(preview, "_run_bounded", bounded)
     monkeypatch.setattr(preview, "_sample_witness", witness)
+    monkeypatch.setattr(preview, "_sample_video_packet_bytes", _mock_packet_witness)
     scout = AsyncMock(return_value={"status": "full_evidence_required"})
     full_result = {"status": "rejected" if fault in ("first_quality", "retry_quality", "original_quality", "original_banding")
                    else "full_sample_passed", "weak_frames": 0}
@@ -3711,6 +3765,7 @@ async def test_quality_first_h264_ref28_60_filtered_retry_is_single_bounded_reci
 
     monkeypatch.setattr(preview, "_run_bounded", bounded)
     monkeypatch.setattr(preview, "_sample_witness", witness)
+    monkeypatch.setattr(preview, "_sample_video_packet_bytes", _mock_packet_witness)
     scout = AsyncMock(return_value={"status": "rejected" if fault == "first_psnr" else "full_evidence_required"})
     monkeypatch.setattr(preview, "run_shared_psnr_scout", scout)
 

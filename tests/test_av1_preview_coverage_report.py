@@ -48,3 +48,43 @@ def test_quality_first_explicit_full_coverage(rows, status, reason, expected):
 def test_non_quality_first_does_not_claim_explicit_quality_coverage():
     report = {"quality_first": False, "findings": [_row(7, None)]}
     assert "Full quality coverage:" not in format_av1_adaptive_preview(report)
+
+
+@pytest.mark.parametrize("packet_pair,expected", [
+    ((800, 700), "1/3 passed; 0 rejected; 2 not completed."),
+    ((700, 800), "0/3 passed; 1 rejected; 2 not completed."),
+    (None, "0/3 passed; 0 rejected; 3 not completed."),
+])
+def test_quality_first_packet_coverage_is_separate_from_fidelity(packet_pair, expected):
+    row = _row(7, "full_sample_passed")
+    if packet_pair:
+        row["reference_packet_bytes"], row["candidate_packet_bytes"] = packet_pair
+    rendered = format_av1_adaptive_preview({
+        "status": "inconclusive", "reason": "sample_packet_unavailable",
+        "quality_first": True, "packet_size_required": True, "full": True,
+        "recipe": {"av1_crf": 32.5, "gop": 240, "quality_first_native720": True},
+        "findings": [row],
+    })
+    assert "Full quality coverage: 1/3 passed; 0 rejected; 2 not completed." in rendered
+    assert "Video packet coverage: " + expected in rendered
+    if packet_pair:
+        assert "video packet bytes:" in rendered
+
+
+def test_packet_lines_fit_representative_existing_three_window_telegram_report():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "docs/research"
+    trace = json.loads((root / "av1-native720-h264-60fps-high-texture-q40-5-refinement-actual-preview.json").read_text())
+    report = next(event["result"] for event in reversed(trace) if event["kind"] == "run_result")
+    report["packet_size_required"] = True
+    # Simulated bounded size pairs exercise formatting only, not codec evidence.
+    assert len(report["findings"]) == 3
+    for row in report["findings"]:
+        row["reference_packet_bytes"] = max(1, row["reference_bytes"] - 100)
+        row["candidate_packet_bytes"] = max(1, row["candidate_bytes"] - 100)
+    rendered = format_av1_adaptive_preview(report)
+    assert len(rendered) < 4096
+    assert "Video packet coverage:" in rendered
+    assert rendered.count("video packet bytes:") == 3

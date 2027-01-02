@@ -353,6 +353,12 @@ def is_login_eligible_for_auth_session(record) -> bool:
     from bot.utils.media_registry import classify_media_error
 
     err_cat = str(record.get("error_category") or "").strip().lower()
+    status = _clean_http_status(record.get("http_status"))
+    # A stale saved login classification is not permission to attach credentials
+    # when stronger structured evidence identifies a non-authentication failure.
+    if (status is not None and status >= 400 and status != 401
+            or _explicit_source_review_evidence(record.get("evidence_code"), status)):
+        return False
     detail = " ".join(str(record.get("reason") or "")[:2048].casefold().split())
     for prefix in ("runtimeerror: ", "valueerror: "):
         detail = detail.removeprefix(prefix)
@@ -363,7 +369,7 @@ def is_login_eligible_for_auth_session(record) -> bool:
                 and is_queue_meta_auth_required(record.get("queue_meta")))
     classified = classify_media_error(
         str(record.get("reason") or ""),
-        http_status=_clean_http_status(record.get("http_status")),
+        http_status=status,
     )
     if classified.get("category") in NON_LOGIN_BLOCK_CATEGORIES:
         return False

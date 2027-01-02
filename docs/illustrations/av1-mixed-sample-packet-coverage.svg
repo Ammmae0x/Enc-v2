@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="430" viewBox="0 0 880 430" role="img" aria-labelledby="title desc">
+  <title id="title">AV1 mixed-sample video coverage</title>
+  <desc id="desc">A controlled Matroska sample with one second of AV1 video and five seconds of silent audio passed the old decoder witness. A bounded video packet extent check rejects it while accepting the five-second video.</desc>
+  <rect width="880" height="430" rx="18" fill="#101824"/>
+  <g font-family="system-ui,sans-serif" fill="#eaf0fa">
+    <text x="32" y="42" font-size="25" font-weight="700">Audio can conceal a shortened video sample</text>
+    <text x="32" y="69" font-size="14" fill="#a9b9ce">Controlled local FFmpeg 7.1.6 / SVT-AV1 2.3.0 · 320 × 180 · 30 fps · MKV</text>
+    <rect x="30" y="91" width="820" height="139" rx="12" fill="#1c2939"/>
+    <text x="50" y="119" font-size="17" font-weight="600">Incomplete sample: 1 s video / 5 s silent audio</text>
+    <text x="50" y="152" font-size="13">Video</text><rect x="135" y="136" width="108" height="22" rx="4" fill="#e48b67"/>
+    <text x="50" y="184" font-size="13">Audio</text><rect x="135" y="168" width="540" height="22" rx="4" fill="#668fac"/>
+    <text x="695" y="151" font-size="13" fill="#f7a88f">REJECT</text>
+    <text x="50" y="213" font-size="13" fill="#a9b9ce">Container duration: 5.008 s; 30 decoded frames; video packet span: 1.000 s.</text>
+    <rect x="30" y="244" width="820" height="137" rx="12" fill="#1c2939"/>
+    <text x="50" y="272" font-size="17" font-weight="600">Complete sample: 5 s video / 5 s silent audio</text>
+    <text x="50" y="305" font-size="13">Video</text><rect x="135" y="289" width="540" height="22" rx="4" fill="#57b99c"/>
+    <text x="50" y="337" font-size="13">Audio</text><rect x="135" y="321" width="540" height="22" rx="4" fill="#668fac"/>
+    <text x="695" y="304" font-size="13" fill="#82dfc3">ACCEPT</text>
+    <text x="50" y="366" font-size="13" fill="#a9b9ce">Container duration: 5.008 s; 32 bounded decoded frames; video packet span: 5.000 s.</text>
+    <text x="32" y="409" font-size="13" fill="#a9b9ce">Before: both accepted. After: only the complete sample accepted. Not a full corruption or quality scan.</text>
+  </g>
+</svg>

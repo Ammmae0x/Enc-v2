@@ -682,7 +682,9 @@ async def _full_quality_window(source, reference, candidate, scratch, recipe, ru
         ref_text = await metrics(reference, False, original_detail=original_detail)
         candidate_text = await metrics(candidate, True, original_detail=original_detail)
         return full_scout_decision(ref_text, candidate_text, recipe["fps"],
-                                   banding=original_detail, **dual_options)
+                                   banding=original_detail,
+                                   **({"relative_banding": True} if original_detail else {}),
+                                   **dual_options)
 
     fidelity = await compare()
     # The exact native480/native720 quality-first routes have unfiltered
@@ -1225,7 +1227,8 @@ async def run_av1_adaptive_preview(source, work_dir, *, runner=None, probe_profi
                                     deadline.reschedule(deadline_start + budget)
                                     continue
                                 if (original.get("five_metric_status") == "full_sample_passed"
-                                        and (original.get("banding") or {}).get("status") == "rejected"):
+                                        and any((original.get(gate) or {}).get("status") == "rejected"
+                                                for gate in ("banding", "relative_banding"))):
                                     return result("rejected", "local_original_banding")
                                 return result("rejected", "local_original_detail"
                                               if original.get("status") == "rejected" else "local_full_quality")
@@ -1290,7 +1293,7 @@ def format_av1_adaptive_preview(report):
         "local_psnr": "At least one local PSNR window lost fidelity.",
         "local_full_quality": "Full sampled fidelity detected a local metric or paired frame loss.",
         "local_original_detail": "Scaled original-source fidelity detected a local metric or paired frame loss.",
-        "local_original_banding": "Scaled original-source full-reference banding increased.",
+        "local_original_banding": "Scaled original-source banding increased against the x265 reference (full-reference or raw CAMBI).",
         "full_quality_unavailable": "Full sampled metrics were unavailable, incomplete or exceeded a resource limit.",
         "sample_only": "All tested sample windows passed the full metric gate. The full video remains unverified.",
         "quality_size_sample_only": "All tested windows passed the full quality and size gates. The full video remains unverified.",
@@ -1496,6 +1499,13 @@ def format_av1_adaptive_preview(report):
                         if all(type(v) in (float, int) and math.isfinite(v) for v in (mean, worst)):
                             lines.append(f"Original-scale full-reference CAMBI Δ mean {mean:+.6f}, "
                                          f"worst local {worst:+.6f} (lower is better).")
+                    relative = original.get("relative_banding")
+                    if isinstance(relative, dict):
+                        raw_mean = relative.get("mean_delta")
+                        raw_peak = relative.get("peak_delta")
+                        if all(type(v) in (float, int) and math.isfinite(v) for v in (raw_mean, raw_peak)):
+                            lines.append(f"Original-scale raw CAMBI Δ mean {raw_mean:+.6f}, "
+                                         f"peak {raw_peak:+.6f} (lower is better).")
                     if report.get("quality_first"):
                         append_tail_examples("Original-scale", original)
                         append_secondary_vmaf("Original-scale", original)

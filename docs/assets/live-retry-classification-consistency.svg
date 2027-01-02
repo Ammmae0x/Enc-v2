@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="300" viewBox="0 0 880 300" role="img" aria-labelledby="title desc">
+<title id="title">Live versus durable retry classification</title>
+<desc id="desc">Eight controlled failure cases. Before the fix, two agreed and six disagreed. After the fix, all eight agree.</desc>
+<rect width="880" height="300" rx="16" fill="#111827"/>
+<g font-family="system-ui, sans-serif" fill="#f8fafc">
+<text x="32" y="46" font-size="24" font-weight="700">One classification across the failure lifecycle</text>
+<text x="32" y="78" font-size="15" fill="#cbd5e1">Actual offline regression: 8 injected download failures • not production telemetry</text>
+<text x="32" y="132" font-size="16">Before</text>
+<rect x="154" y="106" width="160" height="44" rx="6" fill="#15803d"/>
+<rect x="318" y="106" width="480" height="44" rx="6" fill="#b91c1c"/>
+<text x="234" y="134" text-anchor="middle" font-size="15">2 agree</text>
+<text x="558" y="134" text-anchor="middle" font-size="15">6 disagree</text>
+<text x="32" y="192" font-size="16">After</text>
+<rect x="154" y="166" width="644" height="44" rx="6" fill="#15803d"/>
+<text x="476" y="194" text-anchor="middle" font-size="15">8 agree</text>
+<text x="32" y="256" font-size="15" fill="#cbd5e1">Shared evidence-based flag → quarantine eligibility → owner notice → persisted snapshot</text>
+</g></svg>

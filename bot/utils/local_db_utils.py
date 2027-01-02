@@ -309,7 +309,7 @@ def _commit(**stores):
             if db_utils.is_mongo_store_active():
                 if not db_utils.mirror_state_stores(
                     builtin_updates,
-                    raise_on_error=False,
+                    raise_on_error=True,
                     _seqs=reserved_seqs,
                 ):
                     _rollback_if_latest(db_utils)
@@ -319,12 +319,19 @@ def _commit(**stores):
                     )
                     return False
         except Exception as exc:  # noqa: BLE001
-            _rollback_if_latest(db_utils)
-            LOGS.warning(
-                "[local_db] Failed mirroring %s to MongoDB: %s",
-                list(builtin_updates),
-                exc,
-            )
+            if db_utils._mongo_write_outcome(exc) == "unknown":
+                LOGS.warning(
+                    "[local_db] Ambiguous MongoDB mirror outcome for %s (%s); retaining local SQLite commit.",
+                    list(builtin_updates),
+                    exc,
+                )
+            else:
+                _rollback_if_latest(db_utils)
+                LOGS.warning(
+                    "[local_db] Failed mirroring %s to MongoDB: %s",
+                    list(builtin_updates),
+                    exc,
+                )
             return False
     return True
 
@@ -455,7 +462,9 @@ def restore_thumb_from_payload(payload, thumb_path: str = "thumb.jpg") -> bool:
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp_path, thumb_path)
-        clear_local_thumb_deleted()
+        if not clear_local_thumb_deleted():
+            LOGS.warning(f"[thumb] Restored {thumb_path} but failed clearing deletion sentinel.")
+            return False
         return True
     except Exception as exc:
         LOGS.warning(f"[thumb] Failed restoring {thumb_path}: {exc}")

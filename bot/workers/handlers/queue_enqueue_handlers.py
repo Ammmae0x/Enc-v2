@@ -991,69 +991,76 @@ async def enleech2(event, args: str, client, direct=False):
                         facade.queue_lock,
                         (batch_lock if batch_entry else nullcontext()),
                     ):
-                        if pause_token is None:
-                            pause_token = facade.acquire_pause_lease(facade.dl_pause)
-                        _ql_qid = _available_link_qid(queue, chat_id, event2.id, or_event.id)
-                        _ql_entry = [
-                            file.name,
-                            (user_id, None),
+                        # A concurrent enqueue may have completed during batch preview.
+                        already_in_queue = any(file.name in item for item in queue.values())
+                        if not already_in_queue:
+                            if pause_token is None:
+                                pause_token = facade.acquire_pause_lease(facade.dl_pause)
+                            _ql_qid = _available_link_qid(queue, chat_id, event2.id, or_event.id)
+                            _ql_entry = [
+                                file.name,
+                                (user_id, None),
+                                (
+                                    cust_v or facade.get_v(),
+                                    cust_fil or await file_io(facade.get_f),
+                                    ("qbit", item_mode),
+                                    item_force_name,
+                                    (anilist, uri),
+                                ),
+                            ]
                             (
-                                cust_v or facade.get_v(),
-                                cust_fil or await file_io(facade.get_f),
-                                ("qbit", item_mode),
-                                item_force_name,
-                                (anilist, uri),
-                            ),
-                        ]
-                        (
-                            _eff_pre,
-                            _eff_tb,
-                            _eff_tl,
-                            _eff_sp,
-                            _eff_pri,
-                            _eff_tm,
-                            _eff_ac,
-                            _ar_actions,
-                        ) = facade._apply_enqueue_autorules(
-                            chat_id=chat_id,
-                            filename=file.name,
-                            size_bytes=int(getattr(file, "size", 0) or 0),
-                            explicit_fields=explicit_ar_fields,
-                            preset_name=preset_name,
-                            target_size_bytes=target_size_bytes,
-                            target_size_label=target_size_label,
-                            spoiler_flag=spoiler_flag,
-                            priority_val=priority_val,
-                            tonemap_flag=tonemap_flag,
-                            autocrop_flag=autocrop_flag,
-                        )
-                        before = QueueSnapshot(batches=bool(batch_entry))
-                        facade._attach_queue_meta(
-                            _ql_qid,
-                            preset=_eff_pre,
-                            target_size_bytes=_eff_tb,
-                            target_size_label=_eff_tl,
-                            spoiler=_eff_sp,
-                            watermark=wm_flag,
-                            priority=_eff_pri,
-                            tonemap=_eff_tm,
-                            autocrop=_eff_ac,
-                            norm=norm_flag,
-                            hardsub=hardsub_flag,
-                            auto_sub_mode=autosub_flag,
-                            smart_audio=sa_flag,
-                            adaptive_crf=acrf_flag,
-                            autorule_actions=_ar_actions,
-                            source_chat_id=chat_id,
-                            explicit_fields=explicit_ar_fields,
-                        )
-                        ql_pos = facade._insert_queue_item_with_priority(
-                            queue, _ql_qid, _ql_entry, _eff_pri, facade._bot.queue_meta
-                        )
-                        if batch_entry:
-                            facade._bot.batch_queue[_ql_qid] = batch_entry
-                        save = facade.save2db_queue_and_batches if batch_entry else facade.save2db
-                        saved = await before.persist(save)
+                                _eff_pre,
+                                _eff_tb,
+                                _eff_tl,
+                                _eff_sp,
+                                _eff_pri,
+                                _eff_tm,
+                                _eff_ac,
+                                _ar_actions,
+                            ) = facade._apply_enqueue_autorules(
+                                chat_id=chat_id,
+                                filename=file.name,
+                                size_bytes=int(getattr(file, "size", 0) or 0),
+                                explicit_fields=explicit_ar_fields,
+                                preset_name=preset_name,
+                                target_size_bytes=target_size_bytes,
+                                target_size_label=target_size_label,
+                                spoiler_flag=spoiler_flag,
+                                priority_val=priority_val,
+                                tonemap_flag=tonemap_flag,
+                                autocrop_flag=autocrop_flag,
+                            )
+                            before = QueueSnapshot(batches=bool(batch_entry))
+                            facade._attach_queue_meta(
+                                _ql_qid,
+                                preset=_eff_pre,
+                                target_size_bytes=_eff_tb,
+                                target_size_label=_eff_tl,
+                                spoiler=_eff_sp,
+                                watermark=wm_flag,
+                                priority=_eff_pri,
+                                tonemap=_eff_tm,
+                                autocrop=_eff_ac,
+                                norm=norm_flag,
+                                hardsub=hardsub_flag,
+                                auto_sub_mode=autosub_flag,
+                                smart_audio=sa_flag,
+                                adaptive_crf=acrf_flag,
+                                autorule_actions=_ar_actions,
+                                source_chat_id=chat_id,
+                                explicit_fields=explicit_ar_fields,
+                            )
+                            ql_pos = facade._insert_queue_item_with_priority(
+                                queue, _ql_qid, _ql_entry, _eff_pri, facade._bot.queue_meta
+                            )
+                            if batch_entry:
+                                facade._bot.batch_queue[_ql_qid] = batch_entry
+                            save = facade.save2db_queue_and_batches if batch_entry else facade.save2db
+                            saved = await before.persist(save)
+                    if already_in_queue:
+                        await event2.reply("**THIS LINK HAS ALREADY BEEN ADDED TO QUEUE**")
+                        await facade.asyncio.sleep(5)
+                        continue
                     if not saved:
                         return await event2.reply(QUEUE_SAVE_ERROR)
 
@@ -1127,67 +1134,72 @@ async def enleech2(event, args: str, client, direct=False):
             facade.queue_lock,
             (batch_lock if batch_entry else nullcontext()),
         ):
-            _ql_qid = _available_link_qid(queue, chat_id, event.id, or_event.id)
-            _ql_entry = [
-                file.name,
-                (user_id, None),
+            # A concurrent enqueue may have completed during batch preview.
+            already_in_queue = any(file.name in item for item in queue.values())
+            if not already_in_queue:
+                _ql_qid = _available_link_qid(queue, chat_id, event.id, or_event.id)
+                _ql_entry = [
+                    file.name,
+                    (user_id, None),
+                    (
+                        cust_v or facade.get_v(),
+                        cust_fil or await file_io(facade.get_f),
+                        ("qbit", mode),
+                        force_name,
+                        (anilist, uri),
+                    ),
+                ]
                 (
-                    cust_v or facade.get_v(),
-                    cust_fil or await file_io(facade.get_f),
-                    ("qbit", mode),
-                    force_name,
-                    (anilist, uri),
-                ),
-            ]
-            (
-                _eff_pre,
-                _eff_tb,
-                _eff_tl,
-                _eff_sp,
-                _eff_pri,
-                _eff_tm,
-                _eff_ac,
-                _ar_actions,
-            ) = facade._apply_enqueue_autorules(
-                chat_id=chat_id,
-                filename=file.name,
-                size_bytes=int(getattr(file, "size", 0) or 0),
-                explicit_fields=explicit_ar_fields,
-                preset_name=preset_name,
-                target_size_bytes=target_size_bytes,
-                target_size_label=target_size_label,
-                spoiler_flag=spoiler_flag,
-                priority_val=priority_val,
-                tonemap_flag=tonemap_flag,
-                autocrop_flag=autocrop_flag,
-            )
-            before = QueueSnapshot(batches=bool(batch_entry))
-            facade._attach_queue_meta(
-                _ql_qid,
-                preset=_eff_pre,
-                target_size_bytes=_eff_tb,
-                target_size_label=_eff_tl,
-                spoiler=_eff_sp,
-                watermark=wm_flag,
-                priority=_eff_pri,
-                tonemap=_eff_tm,
-                autocrop=_eff_ac,
-                norm=norm_flag,
-                hardsub=hardsub_flag,
-                auto_sub_mode=autosub_flag,
-                smart_audio=sa_flag,
-                adaptive_crf=acrf_flag,
-                autorule_actions=_ar_actions,
-                source_chat_id=chat_id,
-                explicit_fields=explicit_ar_fields,
-            )
-            ql_pos = facade._insert_queue_item_with_priority(
-                queue, _ql_qid, _ql_entry, _eff_pri, facade._bot.queue_meta
-            )
-            if batch_entry:
-                facade._bot.batch_queue[_ql_qid] = batch_entry
-            save = facade.save2db_queue_and_batches if batch_entry else facade.save2db
-            saved = await before.persist(save)
+                    _eff_pre,
+                    _eff_tb,
+                    _eff_tl,
+                    _eff_sp,
+                    _eff_pri,
+                    _eff_tm,
+                    _eff_ac,
+                    _ar_actions,
+                ) = facade._apply_enqueue_autorules(
+                    chat_id=chat_id,
+                    filename=file.name,
+                    size_bytes=int(getattr(file, "size", 0) or 0),
+                    explicit_fields=explicit_ar_fields,
+                    preset_name=preset_name,
+                    target_size_bytes=target_size_bytes,
+                    target_size_label=target_size_label,
+                    spoiler_flag=spoiler_flag,
+                    priority_val=priority_val,
+                    tonemap_flag=tonemap_flag,
+                    autocrop_flag=autocrop_flag,
+                )
+                before = QueueSnapshot(batches=bool(batch_entry))
+                facade._attach_queue_meta(
+                    _ql_qid,
+                    preset=_eff_pre,
+                    target_size_bytes=_eff_tb,
+                    target_size_label=_eff_tl,
+                    spoiler=_eff_sp,
+                    watermark=wm_flag,
+                    priority=_eff_pri,
+                    tonemap=_eff_tm,
+                    autocrop=_eff_ac,
+                    norm=norm_flag,
+                    hardsub=hardsub_flag,
+                    auto_sub_mode=autosub_flag,
+                    smart_audio=sa_flag,
+                    adaptive_crf=acrf_flag,
+                    autorule_actions=_ar_actions,
+                    source_chat_id=chat_id,
+                    explicit_fields=explicit_ar_fields,
+                )
+                ql_pos = facade._insert_queue_item_with_priority(
+                    queue, _ql_qid, _ql_entry, _eff_pri, facade._bot.queue_meta
+                )
+                if batch_entry:
+                    facade._bot.batch_queue[_ql_qid] = batch_entry
+                save = facade.save2db_queue_and_batches if batch_entry else facade.save2db
+                saved = await before.persist(save)
+        if already_in_queue:
+            return await _fail_reply("**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**")
         if not saved:
             return await _fail_reply(QUEUE_SAVE_ERROR)
         if len(queue) > 1 or facade.bot_is_paused():

@@ -1591,3 +1591,97 @@ async def test_quarantine_replay_retains_queue_on_unconfirmed_rollback(
     assert _bot.quarantine[token] == row
     assert qid in _bot.queue and tc.entime.ind_pause
     save.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["merge", "replace"])
+async def test_failed_restore_config_failure_restores_original_memory(
+    isolated_durability_state, monkeypatch, mode
+):
+    item = _make_failed_snapshot((-100, 1901), "old.mkv", reason="Old failure")
+    incoming = _make_failed_snapshot((-100, 1902), "new.mkv", reason="New failure")
+    _bot.failed_jobs[:] = [item]
+    old_queue = {(-100, 1903): _make_job_entry("old-queue.mkv")}
+    _bot.queue.update(old_queue)
+    old_bytes = json.dumps([retry._serialize_failed_job_record(item)])
+    isolated_durability_state.failed_path.write_text(old_bytes, encoding="utf8")
+    payload = {
+        "version": 1,
+        "queue": [{"queue_id": [-100, 1904], "queue_id_is_tuple": True,
+                   "entry": _make_job_entry("new-queue.mkv")}],
+        "failed_jobs": [retry._serialize_failed_job_record(incoming)],
+    }
+    monkeypatch.setattr(db_utils, "database", None)
+    monkeypatch.setattr(db_utils, "save2db", AsyncMock(return_value=True))
+    monkeypatch.setattr(tc, "persist_failed_jobs", Mock(return_value=False))
+    with pytest.raises(RuntimeError, match="Failed job persistence failed"):
+        await backup_utils.restore_backup_payload(payload, mode=mode)
+    assert _bot.failed_jobs == [item]
+    assert _bot.queue == old_queue
+    assert isolated_durability_state.failed_path.read_text(encoding="utf8") == old_bytes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("compensation_ack", [True, False])
+async def test_backup_restore_compensates_both_critical_mirrors(
+    isolated_durability_state, monkeypatch, compensation_ack
+):
+    old = _make_failed_snapshot((-100, 1911), "old.mkv", reason="Old failure")
+    new = _make_failed_snapshot((-100, 1912), "new.mkv", reason="New failure")
+    prior = [retry._serialize_failed_job_record(old)]
+    old_token = quarantine_utils.key(old["queue_id"])
+    old_quarantine = {old_token: {"held": True, "count": 2, "record": prior[0]}}
+    _bot.failed_jobs[:] = [old]
+    _bot.quarantine = old_quarantine
+    isolated_durability_state.failed_path.write_text(json.dumps(prior), encoding="utf8")
+    isolated_durability_state.quarantine_path.write_text(json.dumps(old_quarantine), encoding="utf8")
+    old_queue = {(-100, 1913): _make_job_entry("old-queue.mkv")}
+    _bot.queue.update(old_queue)
+    payload = {
+        "version": 1,
+        "queue": [{"queue_id": [-100, 1914], "queue_id_is_tuple": True,
+                   "entry": _make_job_entry("new-queue.mkv")}],
+        "failed_jobs": [retry._serialize_failed_job_record(new)],
+        "quarantine": {},
+    }
+    remote = {"failed_jobs": prior, "quarantine": old_quarantine}
+    calls = {"failed_jobs": [], "quarantine": []}
+    queue_writes = []
+    monkeypatch.setattr(db_utils, "database", "mongodb://synthetic.local/test")
+    monkeypatch.setattr(db_utils, "is_mongo_store_active", lambda: True)
+
+    async def write(data, store):
+        records = json.loads(data)
+        calls[store].append(records)
+        if len(calls[store]) == 1:
+            remote[store] = records
+            # The failed write applied remotely but lost its confirmation.
+            return store == "quarantine"
+        if compensation_ack:
+            remote[store] = records
+        return compensation_ack
+
+    async def save_queue():
+        queue_writes.append(dict(_bot.queue))
+        if len(queue_writes) == 2:
+            assert len(calls["quarantine"]) == len(calls["failed_jobs"]) == 2
+        return True
+
+    monkeypatch.setattr(db_utils, "save2db2", write)
+    monkeypatch.setattr(db_utils, "save2db", save_queue)
+    pattern = "MongoDB acknowledgement unconfirmed" if compensation_ack else "rollback MongoDB acknowledgement unconfirmed"
+    with pytest.raises(RuntimeError, match=pattern):
+        await backup_utils.restore_backup_payload(payload, mode="replace")
+    assert calls["failed_jobs"][-1] == prior
+    assert calls["quarantine"] == [{}, old_quarantine]
+    assert _bot.failed_jobs == [old]
+    assert _bot.quarantine == old_quarantine
+    assert _bot.queue == old_queue
+    assert queue_writes[-1] == old_queue
+    assert json.loads(isolated_durability_state.failed_path.read_text(encoding="utf8")) == prior
+    assert json.loads(isolated_durability_state.quarantine_path.read_text(encoding="utf8")) == old_quarantine
+    if compensation_ack:
+        assert remote == {"failed_jobs": prior, "quarantine": old_quarantine}
+        assert not tc.entime.ind_pause
+    else:
+        assert tc.entime.ind_pause

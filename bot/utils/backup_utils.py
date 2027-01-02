@@ -22,7 +22,7 @@ from bot.utils import web_subs
 from bot.utils.bot_utils import atomic_write_chunks, atomic_write_text, get_queue
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.ui_utils import html_escape
-from bot.utils.file_io import file_io
+from bot.utils.file_io import await_worker_completion, file_io
 
 BACKUP_SCHEMA_NAME = "enc_v2_backup"
 BACKUP_SCHEMA_VERSION = 1
@@ -1099,6 +1099,7 @@ async def restore_backup_payload(
         if not bundle["queue"] and not dry_run and confirm_empty is not True:
             raise ValueError("Empty queue would clear idle jobs. Use replace --confirm-empty to confirm.")
 
+    from bot.utils import db_utils
     from bot.utils.db_utils import save2db, save2db_queue_and_batches
     from bot.utils.queue_utils import bump_queue_version
     from bot.workers.auto.transcode import _MAX_FAILED_JOBS, persist_failed_jobs
@@ -1175,6 +1176,20 @@ async def restore_backup_payload(
                 prev_attempts = dict(cur_attempts_snap) if isinstance(cur_attempts_snap, dict) else None
             except Exception:
                 prev_attempts = None
+        # Take the config undo snapshot BEFORE publishing planned_failed.
+        # Otherwise undo() captures imported failed rows and reintroduces
+        # them after the queue rollback has restored the original rows.
+        undo = None
+        prior_mirrors: dict[str, str] = {}
+        if not dry_run and any(bundle.get(k) is not None for k in (
+            "presets", "settings", "autorules", "quarantine", "failed_jobs"
+        )):
+            undo = await asyncio.to_thread(_config_undo, bundle, presets_path, autorules_path, settings_path)
+            if persist_db and db_utils.database:
+                for store in ("failed_jobs", "quarantine"):
+                    if bundle.get(store) is not None:
+                        prior_mirrors[store] = await _prior_mongo_config_payload(db_utils, undo, store)
+
         active_id = getattr(einfo, "queue_id", None)
         if eff_mode == "replace":
             old_queue_keys = list(queue.keys())
@@ -1441,49 +1456,75 @@ async def restore_backup_payload(
                     raise RuntimeError("Failed job persistence failed")
 
 
-        if any(bundle.get(k) is not None for k in ("presets", "settings", "autorules", "quarantine", "failed_jobs")):
-            undo = None
+        if undo is not None:
+            pending_acks: dict[str, int] = {}
             try:
-                undo = await asyncio.to_thread(_config_undo, bundle, presets_path, autorules_path, settings_path)
-                # A cancelled to_thread waiter must not race a still-running file writer.
-                from bot.utils import db_utils
-
                 mirrors = []
-                writer = asyncio.create_task(asyncio.to_thread(db_utils.buffered_config_write, mirrors, _commit_config))
+                await file_io(db_utils.buffered_config_write, mirrors, _commit_config)
+                if persist_db:
+                    for payload, store in mirrors:
+                        gen = db_utils.schedule_mongo_mirror(payload, store)
+                        if db_utils.database and store in ("failed_jobs", "quarantine"):
+                            if type(gen) is int and gen > 0:
+                                pending_acks[store] = gen
+                            else:
+                                raise RuntimeError(f"MongoDB mirror unavailable for {store}")
+                    if db_utils.database:
+                        for req_store in prior_mirrors:
+                            if req_store not in pending_acks or db_utils._has_unhydrated_mongo_keys(req_store):
+                                raise RuntimeError(f"MongoDB mirror unavailable for {req_store}")
+                    if pending_acks:
+                        acked, failed_stores = await db_utils.await_mongo_mirror_acks(pending_acks)
+                        if not acked:
+                            raise RuntimeError(
+                                f"MongoDB acknowledgement unconfirmed for {', '.join(sorted(set(failed_stores)))}"
+                            )
+            except BaseException as exc:
+                async def rollback_restore():
+                    # A failed acknowledgement may mean Mongo committed the
+                    # import. Restore each scheduled critical store, even
+                    # one whose initial write succeeded, as a new generation.
+                    compensation: dict[str, int] = {}
+                    unconfirmed = set()
+                    try:
+                        for store, gen in pending_acks.items():
+                            restored_gen = db_utils.rollback_mongo_mirror(store, gen, prior_mirrors[store])
+                            if restored_gen is None:
+                                unconfirmed.add(store)
+                            else:
+                                compensation[store] = restored_gen
+                        if compensation:
+                            _, failed_stores = await db_utils.await_mongo_mirror_acks(compensation)
+                            unconfirmed.update(failed_stores)
+                            unconfirmed.update(
+                                store for store, gen in compensation.items()
+                                if not db_utils.mongo_mirror_generation_is_current_ack(store, gen)
+                            )
+                    finally:
+                        try:
+                            await _rollback_queue_state_locked()
+                            await file_io(undo)
+                        finally:
+                            if persist_db:
+                                restored = await save2db_queue_and_batches() if batches_modified else await save2db()
+                                if restored is False:
+                                    raise RuntimeError("Could not persist backup rollback")
+                    if unconfirmed:
+                        raise RuntimeError("Backup rollback MongoDB acknowledgement unconfirmed")
+
                 try:
-                    await asyncio.shield(writer)
-                    if persist_db:
-                        pending_acks: dict[str, int] = {}
-                        for payload, store in mirrors:
-                            gen = db_utils.schedule_mongo_mirror(payload, store)
-                            if db_utils.database and store in ("failed_jobs", "quarantine"):
-                                if type(gen) is int and gen > 0:
-                                    pending_acks[store] = gen
-                                else:
-                                    raise RuntimeError(f"MongoDB mirror unavailable for {store}")
-                        if db_utils.database:
-                            for req_store in ("failed_jobs", "quarantine"):
-                                if bundle.get(req_store) is not None and db_utils._has_unhydrated_mongo_keys(req_store):
-                                    raise RuntimeError(f"MongoDB mirror unavailable for {req_store}")
-                        if pending_acks:
-                            acked, failed_stores = await db_utils.await_mongo_mirror_acks(pending_acks)
-                            if not acked:
-                                raise RuntimeError(
-                                    f"MongoDB acknowledgement unconfirmed for {', '.join(sorted(set(failed_stores)))}"
-                                )
-                except asyncio.CancelledError:
-                    await asyncio.gather(writer, return_exceptions=True)
+                    # Do not release queue/batch/config ownership while a
+                    # cancelled restore still has a rollback writer running.
+                    await await_worker_completion(rollback_restore())
+                except BaseException as rollback_exc:
+                    from bot.workers.auto import transcode
+
+                    if not transcode.entime.ind_pause:
+                        transcode.entime.pause_indefinitely()
+                    LOGS.error("[backup] Owner action required: backup rollback unconfirmed; acquisition paused")
+                    if isinstance(exc, asyncio.CancelledError):
+                        raise exc from rollback_exc
                     raise
-            except BaseException:
-                await _rollback_queue_state_locked()
-                try:
-                    if undo:
-                        await asyncio.to_thread(undo)
-                finally:
-                    if persist_db:
-                        restored = await save2db_queue_and_batches() if batches_modified else await save2db()
-                        if restored is False:
-                            raise RuntimeError("Could not persist backup rollback")
                 raise
         if eff_mode == "replace":
             from bot.utils.queue_query import clear_queue_undo_snapshot
@@ -1641,6 +1682,19 @@ def _config_undo(bundle, presets_path, autorules_path, settings_path):
         if section in ("failed_jobs", "quarantine") and bundle.get(section) is not None
     }
     return undo
+
+
+async def _prior_mongo_config_payload(db_utils, undo, section):
+    if not db_utils.is_mongo_store_active() or db_utils._has_unhydrated_mongo_keys(section):
+        raise RuntimeError(f"Cannot establish previous MongoDB state for {section}")
+    prior_payload = undo.mirror_before.get(section)
+    if prior_payload is None:
+        default = "[]" if section == "failed_jobs" else "{}"
+        prior_payload = await asyncio.to_thread(db_utils.read_mongo_store, section, default)
+    expected = list if section == "failed_jobs" else dict
+    if not isinstance(prior_payload, str) or not isinstance(json.loads(prior_payload), expected):
+        raise RuntimeError(f"Cannot establish previous MongoDB state for {section}")
+    return prior_payload
 
 
 async def change_config(section, operation, *args, **kwargs):

@@ -280,3 +280,31 @@ def test_inspect_403_evidence_items_only_headers_reads_accept_ranges():
 def test_reject_non_video_magic_bytes_catches_extended_signatures(head):
     with pytest.raises(ValueError, match="playable video"):
         ytdlp_worker._reject_non_video_magic_bytes(head)
+
+
+def test_valid_fragmented_mp4_with_challenge_phrase_in_free_atom_is_accepted(tmp_path):
+    import shutil
+    import subprocess
+
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg needed for actual neutral MP4 fixture")
+    normal = tmp_path / "normal.mp4"
+    decorated = tmp_path / "decorated.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=128x96:r=12:d=1",
+        "-c:v", "libx264", "-threads", "1", "-movflags",
+        "frag_keyframe+empty_moov+default_base_moof", str(normal),
+    ], check=True, capture_output=True, timeout=15)
+    payload = normal.read_bytes()
+    first_box = int.from_bytes(payload[:4], "big")
+    assert payload[4:8] == b"ftyp"
+    note = b"Just a moment: neutral metadata"
+    free_box = (8 + len(note)).to_bytes(4, "big") + b"free" + note
+    decorated.write_bytes(payload[:first_box] + free_box + payload[first_box:])
+    probe = subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames",
+        "-show_entries", "stream=codec_name,nb_read_frames", "-of", "csv=p=0",
+        str(decorated),
+    ], text=True, timeout=15).strip()
+    assert probe == "h264,12"
+    ytdlp_worker._reject_non_video_magic_bytes(decorated.read_bytes()[:512])

@@ -1475,7 +1475,9 @@ def _reject_non_video_magic_bytes(head: bytes) -> None:
     stripped = head.lstrip()[:512].lower()
     if stripped.startswith((b"<!doctype html", b"<html", b"<head", b"<body", b"<script", b"<?xml", b"<error", b"<svg")):
         raise ValueError("Server returned an HTML/challenge page instead of a playable video")
-    if any(tok in stripped for tok in (b"just a moment", b"attention required")):
+    # Plain-text challenge banners must begin the payload. Searching inside
+    # arbitrary binary bytes falsely rejects valid MP4 free/metadata boxes.
+    if stripped.startswith((b"just a moment", b"attention required")):
         raise ValueError("Server returned an HTML/challenge page instead of a playable video")
     if stripped.startswith(b"{") and any(
         tok in stripped for tok in (b'"error"', b'"message"', b'"status"', b'"detail"')

@@ -698,6 +698,7 @@ class UploadPipelineManager:
         preserve_for_retry = False
         cancelled_by_shutdown = False
         retirement_pending = False
+        delivery_settled = False
         uploaded_targets: set[str] = set(ctx.ckpt_uploaded_targets)
 
         async def retire_job() -> bool:
@@ -981,6 +982,7 @@ class UploadPipelineManager:
                     await self._maybe_send_quiet_followups(ctx, _tc)
                 return
 
+            delivery_settled = True
             if ctx.msg_p:
                 try:
                     await ctx.msg_p.delete()
@@ -1398,6 +1400,32 @@ class UploadPipelineManager:
                 self._ensure_checkpoint_preserved(ctx)
                 return
             await _tc.logger(exc)
+            if delivery_settled and not retirement_pending:
+                LOGS.error(
+                    "[pipeline] Post-upload error after settled delivery for %s (%s); retiring without recording failure.",
+                    ctx.queue_id,
+                    type(exc).__name__,
+                )
+                try:
+                    retired = await retire_job()
+                except Exception as retire_exc:
+                    LOGS.warning(
+                        "[pipeline] Preserving delivered job %s after retirement error: %s",
+                        ctx.queue_id,
+                        type(retire_exc).__name__,
+                    )
+                    preserve_for_retry = True
+                    self._ensure_checkpoint_preserved(ctx)
+                    return
+                if retired:
+                    try:
+                        await self._maybe_send_quiet_followups(ctx, _tc)
+                    except Exception as followup_exc:
+                        LOGS.warning("[pipeline] Quiet followup failed after retirement: %s", type(followup_exc).__name__)
+                else:
+                    preserve_for_retry = True
+                    self._ensure_checkpoint_preserved(ctx)
+                return
             if retirement_pending or str(exc) in ("Database refused retry", "Database refused retirement"):
                 preserve_for_retry = True
                 if self._preserve_checkpoints_on_cancel:

@@ -2882,10 +2882,38 @@ def main():
             seen_ids: set[int] = set()
             found_status = None
             found_ra = None
+            found_phase = ""
+            found_hint = ""
+            found_exc_class = ""
             for _ in range(6):
                 if cur_exc is None or id(cur_exc) in seen_ids:
                     break
                 seen_ids.add(id(cur_exc))
+                cname = type(cur_exc).__name__
+                if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", cname, re.ASCII):
+                    if not found_exc_class or cname != "DownloadError":
+                        found_exc_class = cname
+                if not found_phase:
+                    raw_ph = str(getattr(cur_exc, "enc_phase", "") or "").strip().lower()
+                    if raw_ph in (
+                        "preflight",
+                        "page_fetch",
+                        "redirect_check",
+                        "metadata_missing",
+                        "json_layout",
+                        "no_formats",
+                        "format_select",
+                        "media_probe",
+                        "media_transfer",
+                        "manifest_fetch",
+                        "merge",
+                        "verify",
+                    ):
+                        found_phase = raw_ph
+                if not found_hint:
+                    raw_hint = str(getattr(cur_exc, "enc_evidence_hint", "") or "").strip().lower()
+                    if raw_hint and re.fullmatch(r"[a-z0-9_]{1,48}", raw_hint, re.ASCII):
+                        found_hint = raw_hint
                 if found_status is None:
                     st = getattr(cur_exc, "http_status", None)
                     if type(st) is not int:
@@ -2893,7 +2921,7 @@ def main():
                     if type(st) is not int and (
                         hasattr(cur_exc, "response")
                         or hasattr(cur_exc, "headers")
-                        or "httperror" in type(cur_exc).__name__.lower()
+                        or "httperror" in cname.lower()
                     ):
                         st = getattr(cur_exc, "code", None)
                     if type(st) is int and 100 <= st <= 599:
@@ -2918,8 +2946,6 @@ def main():
                             ra_txt = str(ra_raw).strip()
                             if ra_txt and len(ra_txt) <= 64 and "\r" not in ra_txt and "\n" not in ra_txt:
                                 found_ra = ra_txt
-                if found_status is not None and found_ra is not None:
-                    break
                 info = getattr(cur_exc, "exc_info", None)
                 nxt = (
                     (info[1] if isinstance(info, tuple) and len(info) > 1 else None)
@@ -2953,6 +2979,34 @@ def main():
                 payload["extractor"] = ext_label
             stage_label = "resolve" if _worker_telemetry.get("resolve_done_ts") is None else "download"
             payload["stage"] = stage_label
+            if not found_phase:
+                if stage_label == "resolve":
+                    if found_status is not None:
+                        found_phase = "page_fetch"
+                    elif "redirection detected" in low:
+                        found_phase = "redirect_check"
+                    elif "requested format" in low or "format not found" in low:
+                        found_phase = "format_select"
+                    elif "no video formats" in low or "no formats found" in low:
+                        found_phase = "no_formats"
+                    elif "flashvars" in low or "json" in low:
+                        found_phase = "json_layout"
+                    elif "unable to extract" in low:
+                        found_phase = "metadata_missing"
+                    else:
+                        found_phase = "page_fetch"
+                else:
+                    found_phase = (
+                        "manifest_fetch"
+                        if any(k in low for k in ("m3u8", "mpd", "manifest"))
+                        else "media_transfer"
+                    )
+            if found_phase:
+                payload["phase"] = found_phase
+            if found_exc_class:
+                payload["exc_class"] = found_exc_class
+            if found_hint:
+                payload["evidence_hint"] = found_hint
             stage_timings = _build_worker_stage_timings()
             if stage_timings:
                 payload["stage_timings"] = stage_timings

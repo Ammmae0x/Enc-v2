@@ -619,6 +619,8 @@ def _log_worker_failure(
         clean_http_status,
         opaque_origin_id,
         sanitize_elapsed_ms,
+        sanitize_exc_class,
+        sanitize_phase,
         sanitize_retry_decision,
         sanitize_stage,
     )
@@ -645,20 +647,23 @@ def _log_worker_failure(
         return {"category": code, "summary": code}
     # Classify only real worker evidence; injecting generic remediation text
     # such as "height cap" before classification produces a false root cause.
-    # Only fixed enums, nullable HTTP status, sanitized extractor, canonical
-    # public origin (never URL/query/credentials/filename), stage, retry decision,
-    # and elapsed timing enter logs.
+    # Only fixed enums, nullable HTTP status, sanitized extractor/phase/exc_class,
+    # canonical public origin (never URL/query/credentials/filename), stage, retry
+    # decision, and elapsed timing enter logs.
     raw_status = clean_http_status(error_box.get("http_status"))
     classified = media_registry.classify_media_error(
         str(error_box.get("message") or ""),
         str(error_box.get("detail") or ""),
         str(error_box.get("code") or ""),
         http_status=raw_status,
+        evidence_hint=str(error_box.get("evidence_hint") or ""),
     )
     code = error_box.get("code")
     if not isinstance(code, str) or code not in _WORKER_ERROR_CODES:
         code = "unknown"
     ext_label = _sanitize_extractor_label(error_box.get("extractor")) or "unknown"
+    eff_phase = sanitize_phase(error_box.get("phase")) or "none"
+    eff_exc = sanitize_exc_class(error_box.get("exc_class")) or "none"
     pub_origin = "unknown"
     if origin:
         parsed_o = urlsplit(str(origin))
@@ -668,7 +673,7 @@ def _log_worker_failure(
             pub_origin = _sanitize_extractor_label(origin) or "unknown"
     LOGS.error(
         "[ytdlp] %s worker failed rc=%s code=%s category=%s evidence=%s http_status=%s "
-        "extractor=%s origin=%s origin_id=%s stage=%s retry_decision=%s elapsed_ms=%s",
+        "extractor=%s origin=%s origin_id=%s stage=%s phase=%s exc_class=%s retry_decision=%s elapsed_ms=%s",
         operation,
         rc,
         code,
@@ -679,6 +684,8 @@ def _log_worker_failure(
         pub_origin,
         oid,
         eff_stage,
+        eff_phase,
+        eff_exc,
         eff_retry,
         ms_label,
     )
@@ -712,7 +719,13 @@ def _public_worker_error(
     retry_decision: str = "",
 ) -> RuntimeError:
     """Carry a logged source-access denial without losing status/retry headers."""
-    from bot.utils.download_errors import sanitize_elapsed_ms, sanitize_retry_decision, sanitize_stage
+    from bot.utils.download_errors import (
+        sanitize_elapsed_ms,
+        sanitize_exc_class,
+        sanitize_phase,
+        sanitize_retry_decision,
+        sanitize_stage,
+    )
 
     error_type = (
         ReportedSourceAccessFailure
@@ -744,6 +757,12 @@ def _public_worker_error(
     eff_stage = sanitize_stage(stage or error_box.get("stage"))
     if eff_stage:
         error.stage = eff_stage
+    eff_phase = sanitize_phase(error_box.get("phase"))
+    if eff_phase:
+        error.phase = eff_phase
+    eff_exc = sanitize_exc_class(error_box.get("exc_class"))
+    if eff_exc:
+        error.exc_class = eff_exc
     eff_ms = sanitize_elapsed_ms(elapsed_ms if elapsed_ms is not None else error_box.get("elapsed_ms"))
     if eff_ms is not None:
         error.elapsed_ms = eff_ms

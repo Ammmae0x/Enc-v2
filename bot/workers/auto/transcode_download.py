@@ -728,6 +728,8 @@ async def acquire(ctx: tc.TranscodeJob):
                             "extractor",
                             "ytdlp_version",
                             "stage",
+                            "phase",
+                            "exc_class",
                             "elapsed_ms",
                             "stage_timings",
                         ):

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 635" role="img" aria-labelledby="title desc">
+<title id="title">Native 720p25 gradient: quality and packet-size evidence</title>
+<desc id="desc">Actual measured results from synthetic samples. All four gradient candidates fail strict fidelity. Q43 has lower container size but higher packet bytes.</desc>
+<rect width="960" height="635" rx="18" fill="#101827"/>
+<g font-family="Arial,sans-serif" fill="#e8eefb">
+<text x="36" y="46" font-size="25" font-weight="bold">720p25 AV1 | quality before compression</text>
+<text x="36" y="72" font-size="14" fill="#a5b6cf">Pinned FFmpeg • 100 aligned frames per sample • x265 Q26 / LA14</text>
+<rect x="31" y="95" width="898" height="316" rx="12" fill="#1b2638"/>
+<text x="52" y="126" font-size="19" font-weight="bold">Gradient • P2 lower CRF improves luma but increases raw banding peak</text>
+<text x="52" y="154" font-size="13" fill="#a5b6cf">Trial</text><text x="223" y="154" font-size="13" fill="#a5b6cf">File size (B)</text><text x="621" y="154" font-size="13" fill="#a5b6cf">Filtered Y PSNR Δ</text><text x="776" y="154" font-size="13" fill="#a5b6cf">Raw CAMBI peak Δ</text>
+<g font-size="15">
+<text x="52" y="187">x265 Q26</text><rect x="223" y="172" width="302" height="18" rx="3" fill="#91a6c6"/><text x="537" y="187">29,998</text><text x="621" y="187">reference</text><text x="776" y="187">reference</text>
+<text x="52" y="230">P9 Q38</text><rect x="223" y="215" width="195" height="18" rx="3" fill="#49b4bc"/><text x="433" y="230">19,348</text><text x="621" y="230" fill="#ffad9e">−4.369</text><text x="776" y="230" fill="#8fe2b3">−2.111379</text>
+<text x="52" y="273">P2 Q35</text><rect x="223" y="258" width="146" height="18" rx="3" fill="#49b4bc"/><text x="384" y="273">14,494</text><text x="621" y="273" fill="#ffad9e">−0.314</text><text x="776" y="273" fill="#ffad9e">+0.581430</text>
+<text x="52" y="316">P2 Q32</text><rect x="223" y="301" width="173" height="18" rx="3" fill="#49b4bc"/><text x="411" y="316">17,190</text><text x="621" y="316" fill="#8fe2b3">+0.332</text><text x="776" y="316" fill="#ffad9e">+0.751181</text>
+<text x="52" y="359">P2 Q30</text><rect x="223" y="344" width="198" height="18" rx="3" fill="#49b4bc"/><text x="436" y="359">19,639</text><text x="621" y="359" fill="#8fe2b3">+0.794</text><text x="776" y="359" fill="#ffad9e">+1.100021</text>
+</g><text x="52" y="392" fill="#ffad9e" font-size="15" font-weight="bold">0 / 4 pass both strict fidelity domains; no preset promotion.</text>
+<rect x="31" y="426" width="898" height="164" rx="12" fill="#1b2638"/>
+<text x="52" y="457" font-size="19" font-weight="bold">Noise fixture • almost equal MKV size hides larger video payload</text>
+<text x="52" y="495" font-size="15">x265 Q26</text><rect x="223" y="480" width="254" height="20" fill="#49b4bc"/><rect x="477" y="480" width="147" height="20" fill="#7183a1"/><text x="233" y="495" font-size="14">6,349 packet</text><text x="639" y="495" font-size="15">10,030 B file</text>
+<text x="52" y="534" font-size="15">AV1 P9 Q43</text><rect x="223" y="519" width="351" height="20" fill="#eaa259"/><rect x="574" y="519" width="49" height="20" fill="#7183a1"/><text x="233" y="534" font-size="14">8,787 packet</text><text x="639" y="534" font-size="15">10,024 B file</text>
+<text x="52" y="571" font-size="15" fill="#ffad9e" font-weight="bold">File −6 B • video payload +2,438 B (+38.4%) • full quality rejected</text>
+<text x="36" y="616" font-size="13" fill="#a5b6cf">Controlled synthetic evidence, not live Railway or full-video proof. Gray = MKV overhead.</text>
+</g></svg>

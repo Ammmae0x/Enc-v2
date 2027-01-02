@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 562" font-family="system-ui,sans-serif">
+<rect width="1120" height="562" fill="#f1f5f9"/>
+<rect width="1120" height="74" fill="#0f172a"/>
+<text x="26" y="31" font-size="22" font-weight="700" fill="white">Equal-raster AV1: savings alone are not a quality pass</text>
+<text x="26" y="55" font-size="13" fill="#cbd5e1">Pinned SVT-AV1 P4 LP1 · real camera clips · 720p vs 720p x265 Q26/LA14 · 100 frames each</text>
+<text x="26" y="104" font-size="13" font-weight="700" fill="#334155">Source / candidate</text>
+<text x="338" y="104" font-size="13" font-weight="700" fill="#334155">File size change</text>
+<text x="643" y="104" font-size="13" font-weight="700" fill="#334155">VMAF Δ v0 / v1</text>
+<text x="790" y="104" font-size="13" font-weight="700" fill="#334155">Weak v0/v1</text>
+<text x="910" y="104" font-size="13" font-weight="700" fill="#334155">Decision</text>
+<rect x="16" y="118" width="1088" height="47" rx="6" fill="white" stroke="#dbe4ec"/>
+<text x="28" y="147" font-size="14" font-weight="600" fill="#1e293b">tractor / q35-qmtf</text>
+<rect x="338" y="133" width="1.7" height="16" rx="3" fill="#f59e0b"/>
+<text x="536" y="147" font-size="14" text-anchor="end" fill="#1e293b">+0.70%</text>
+<text x="643" y="147" font-size="14" fill="#1e293b">+3.85 / +2.42</text>
+<text x="812" y="147" font-size="14" fill="#1e293b">3/0</text>
+<rect x="910" y="126" width="88" height="30" rx="8" fill="#b91c1c"/>
+<text x="954" y="146" font-size="13" font-weight="700" text-anchor="middle" fill="white">REJECT</text>
+<text x="1012" y="146" font-size="12" fill="#475569">CAMBI FAIL</text>
+<rect x="16" y="172" width="1088" height="47" rx="6" fill="white" stroke="#dbe4ec"/>
+<text x="28" y="201" font-size="14" font-weight="600" fill="#1e293b">tractor / q38.5-qmtf</text>
+<rect x="338" y="187" width="53.6" height="16" rx="3" fill="#0284c7"/>
+<text x="536" y="201" font-size="14" text-anchor="end" fill="#1e293b">-22.34%</text>
+<text x="643" y="201" font-size="14" fill="#1e293b">+0.54 / +0.27</text>
+<text x="812" y="201" font-size="14" fill="#1e293b">18/13</text>
+<rect x="910" y="180" width="88" height="30" rx="8" fill="#b91c1c"/>
+<text x="954" y="200" font-size="13" font-weight="700" text-anchor="middle" fill="white">REJECT</text>
+<text x="1012" y="200" font-size="12" fill="#475569">CAMBI FAIL</text>
+<rect x="16" y="226" width="1088" height="47" rx="6" fill="white" stroke="#dbe4ec"/>
+<text x="28" y="255" font-size="14" font-weight="600" fill="#1e293b">tractor / q40.5-qmtf</text>
+<rect x="338" y="241" width="79.2" height="16" rx="3" fill="#0284c7"/>
+<text x="536" y="255" font-size="14" text-anchor="end" fill="#1e293b">-32.99%</text>
+<text x="643" y="255" font-size="14" fill="#1e293b">-1.56 / -1.16</text>
+<text x="812" y="255" font-size="14" fill="#1e293b">33/26</text>
+<rect x="910" y="234" width="88" height="30" rx="8" fill="#b91c1c"/>
+<text x="954" y="254" font-size="13" font-weight="700" text-anchor="middle" fill="white">REJECT</text>
+<text x="1012" y="254" font-size="12" fill="#475569">CAMBI FAIL</text>
+<rect x="16" y="280" width="1088" height="47" rx="6" fill="white" stroke="#dbe4ec"/>
+<text x="28" y="309" font-size="14" font-weight="600" fill="#1e293b">station2 / q35-qmtf</text>
+<rect x="338" y="295" width="96.7" height="16" rx="3" fill="#0284c7"/>
+<text x="536" y="309" font-size="14" text-anchor="end" fill="#1e293b">-40.28%</text>
+<text x="643" y="309" font-size="14" fill="#1e293b">+3.45 / +1.06</text>
+<text x="812" y="309" font-size="14" fill="#1e293b">1/4</text>
+<rect x="910" y="288" width="88" height="30" rx="8" fill="#b91c1c"/>
+<text x="954" y="308" font-size="13" font-weight="700" text-anchor="middle" fill="white">REJECT</text>
+<text x="1012" y="308" font-size="12" fill="#475569">CAMBI FAIL</text>
+<rect x="16" y="334" width="1088" height="47" rx="6" fill="white" stroke="#dbe4ec"/>
+<text x="28" y="363" font-size="14" font-weight="600" fill="#1e293b">station2 / q38.5-qmtf</text>
+<rect x="338" y="349" width="124.4" height="16" rx="3" fill="#0284c7"/>
+<text x="536" y="363" font-size="14" text-anchor="end" fill="#1e293b">-51.83%</text>
+<text x="643" y="363" font-size="14" fill="#1e293b">+1.42 / -0.69</text>
+<text x="812" y="363" font-size="14" fill="#1e293b">3/9</text>
+<rect x="910" y="342" width="88" height="30" rx="8" fill="#b91c1c"/>
+<text x="954" y="362" font-size="13" font-weight="700" text-anchor="middle" fill="white">REJECT</text>
+<text x="1012" y="362" font-size="12" fill="#475569">CAMBI FAIL</text>
+<rect x="16" y="388" width="1088" height="47" rx="6" fill="white" stroke="#dbe4ec"/>
+<text x="28" y="417" font-size="14" font-weight="600" fill="#1e293b">station2 / q40.5-qmtf</text>
+<rect x="338" y="403" width="140.0" height="16" rx="3" fill="#0284c7"/>
+<text x="536" y="417" font-size="14" text-anchor="end" fill="#1e293b">-58.34%</text>
+<text x="643" y="417" font-size="14" fill="#1e293b">-0.17 / -2.14</text>
+<text x="812" y="417" font-size="14" fill="#1e293b">14/43</text>
+<rect x="910" y="396" width="88" height="30" rx="8" fill="#b91c1c"/>
+<text x="954" y="416" font-size="13" font-weight="700" text-anchor="middle" fill="white">REJECT</text>
+<text x="1012" y="416" font-size="12" fill="#475569">CAMBI FAIL</text>
+<rect x="16" y="442" width="1088" height="47" rx="6" fill="white" stroke="#dbe4ec"/>
+<text x="28" y="471" font-size="14" font-weight="600" fill="#1e293b">rush_hour / q35-qmtf</text>
+<rect x="338" y="457" width="10.9" height="16" rx="3" fill="#0284c7"/>
+<text x="536" y="471" font-size="14" text-anchor="end" fill="#1e293b">-4.54%</text>
+<text x="643" y="471" font-size="14" fill="#1e293b">+2.92 / +2.22</text>
+<text x="812" y="471" font-size="14" fill="#1e293b">12/5</text>
+<rect x="910" y="450" width="88" height="30" rx="8" fill="#b91c1c"/>
+<text x="954" y="470" font-size="13" font-weight="700" text-anchor="middle" fill="white">REJECT</text>
+<text x="1012" y="470" font-size="12" fill="#475569">CAMBI FAIL</text>
+<text x="26" y="534" font-size="12" fill="#475569">All gates require exact cadence, source pixels and color, no weak or negative windows, no increased FR/raw CAMBI, and no file/packet growth.</text>
+<text x="26" y="551" font-size="11" fill="#475569">Short local clips only; two CPU affinity; not subjective video quality or full Railway cgroup proof.</text>
+</svg>

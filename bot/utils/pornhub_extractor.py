@@ -857,7 +857,6 @@ _HIDDEN_CLASS_TOKENS = frozenset(
         "d-none",
         "sr-only",
         "visually-hidden",
-        "loginmodal",
         "modal-backdrop",
     }
 )
@@ -1052,34 +1051,43 @@ def _extract_flashvars_dict(webpage: str) -> dict[str, Any]:
     return {}
 
 
-def _is_matching_pornhub_video_url(final_url: str, video_id: str) -> bool:
-    """Accept canonical view_video.php, /video/show, and /embed/<id> URLs matching video_id."""
+def _is_matching_pornhub_video_url(final_url: str, video_id: str, host: str) -> bool:
+    """Require the same HTTPS source site, canonical video route and exact identity."""
     if not final_url or not video_id:
         return False
-    parsed = urllib.parse.urlsplit(final_url)
+    try:
+        parsed = urllib.parse.urlsplit(final_url)
+        hostname = (parsed.hostname or "").lower().rstrip(".")
+        if (parsed.scheme.lower() != "https" or parsed.port not in (None, 443)
+                or parsed.username is not None or parsed.password is not None
+                or not (hostname == host or hostname.endswith("." + host))):
+            return False
+    except ValueError:
+        return False
     target = video_id.strip().lower()
-    for key, val in urllib.parse.parse_qsl(parsed.query, keep_blank_values=False):
-        if key.lower() == "viewkey" and val.strip().lower() == target:
-            return True
+    keys = [val.strip().lower() for key, val in urllib.parse.parse_qsl(parsed.query)
+            if key.lower() == "viewkey"]
+    if keys and any(key != target for key in keys):
+        return False
+    if parsed.path.lower().rstrip("/") in ("/view_video.php", "/video/show"):
+        return bool(keys)
     embed_m = _EMBED_PATH_RE.match(parsed.path)
     return bool(embed_m and embed_m.group(1).lower() == target)
 
 
-def _flashvars_matches_video(flashvars: dict[str, Any], video_id: str) -> bool:
-    if not isinstance(flashvars, dict):
-        return False
-    media_defs = flashvars.get("mediaDefinitions")
-    if not isinstance(media_defs, list) or not any(
-        isinstance(d, dict) and isinstance(d.get("videoUrl"), str) and d["videoUrl"].strip()
-        for d in media_defs
-    ):
-        return False
-    link_url = str(flashvars.get("link_url") or "").strip()
-    if link_url:
-        vk = _extract_viewkey(link_url)
-        if vk and vk.lower() != video_id.strip().lower():
-            return False
-    return True
+def _check_pornhub_page(final_url: str, webpage: str, video_id: str, host: str) -> bool:
+    """Visible access decisions always outrank cached or stale media metadata."""
+    inspector = _VisibleHtmlInspector()
+    inspector.feed(webpage or "")
+    inspector.close()
+    msg, phase, hint = _classify_pornhub_redirect_or_block(final_url, webpage, inspector)
+    if hint != "redirect_missing_target":
+        _raise_structured_extractor_error(msg, phase=phase, evidence_hint=hint, video_id=video_id)
+    if inspector.has_locked_player:
+        _raise_structured_extractor_error(
+            "Video is locked", phase="metadata_missing", evidence_hint="login_redirect", video_id=video_id,
+        )
+    return _is_matching_pornhub_video_url(final_url, video_id, host)
 
 
 def _classify_pornhub_redirect_or_block(
@@ -1183,9 +1191,8 @@ def _classify_pornhub_redirect_or_block(
                 "metadata_missing",
                 "login_redirect",
             )
-        detail = err_joined[:160] if err_joined else "Video unavailable or disabled"
         return (
-            f"PornHub notice: {detail}",
+            "Video unavailable or disabled",
             "metadata_missing",
             "source_removed_notice",
         )
@@ -1248,15 +1255,22 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
         )
         final_url = str(getattr(urlh, "url", "") or req_url)
 
-        # Parse flashvars BEFORE evaluating error templates so hidden/template DOM noise
-        # never triggers false removal or login errors on a valid public video page.
+        # A visible refusal or non-canonical target cannot be made public by
+        # stale media metadata. Hidden template noise is ignored by the inspector.
+        if not _check_pornhub_page(final_url, webpage, video_id, host):
+            _raise_structured_extractor_error(
+                "Redirected away from the requested video page", phase="redirect_check",
+                evidence_hint="redirect_missing_target", video_id=video_id,
+            )
         flashvars = _extract_flashvars_dict(webpage)
-        matched_url = _is_matching_pornhub_video_url(final_url, video_id)
-        has_valid_fv = _flashvars_matches_video(flashvars, video_id)
-
-        if not matched_url and not has_valid_fv:
-            msg, phase, hint = _classify_pornhub_redirect_or_block(final_url, webpage)
-            _raise_structured_extractor_error(msg, phase=phase, evidence_hint=hint, video_id=video_id)
+        link_url = flashvars.get("link_url")
+        if link_url and (not isinstance(link_url, str) or not _is_matching_pornhub_video_url(
+            link_url, video_id, host
+        )):
+            _raise_structured_extractor_error(
+                "Metadata does not identify the requested video", phase="metadata_missing",
+                evidence_hint="redirect_missing_target", video_id=video_id,
+            )
 
         video_urls: list[tuple[str, int | None]] = []
         video_urls_set: set[str] = set()
@@ -1341,22 +1355,6 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
             add_video_url(dl_m.group("url"))
 
         if not video_urls:
-            inspector = _VisibleHtmlInspector()
-            inspector.feed(webpage or "")
-            inspector.close()
-
-            if inspector.error_texts or inspector.has_geo_blocked_el:
-                msg, phase, hint = _classify_pornhub_redirect_or_block(final_url, webpage, inspector)
-                if hint != "redirect_missing_target":
-                    _raise_structured_extractor_error(msg, phase=phase, evidence_hint=hint, video_id=video_id)
-            if inspector.has_locked_player:
-                _raise_structured_extractor_error(
-                    f"Video {video_id} is locked",
-                    phase="metadata_missing",
-                    evidence_hint="login_redirect",
-                    video_id=video_id,
-                )
-
             # Bounded legacy TV layout fallback: never let a TV redirect mask a PC layout defect.
             try:
                 self._set_cookie(host, "platform", "tv")
@@ -1367,12 +1365,13 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                     impersonate=True,
                 )
                 tv_final = str(getattr(tv_urlh, "url", "") or "")
-                if _is_matching_pornhub_video_url(tv_final, video_id):
+                if _check_pornhub_page(tv_final, tv_page, video_id, host):
                     tv_vars = extract_js_vars(tv_page, r"(var.+?mediastring.+?)</script>", default=None)
                     if isinstance(tv_vars, dict) and tv_vars.get("mediastring"):
                         add_video_url(tv_vars["mediastring"])
-            except ExtractorError:
-                pass
+            except ExtractorError as exc:
+                if getattr(exc, "enc_evidence_hint", "") not in ("", "redirect_missing_target"):
+                    raise
 
         if not video_urls:
             _raise_structured_extractor_error(
@@ -1405,7 +1404,7 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
         final_host = (parsed_final.hostname or "").lower()
         if parsed_final.scheme.lower() == "https" and re.search(rf"(?:^|\.){_PORNHUB_HOST_RE}$", final_host):
             first_party_origin = f"https://{final_host}"
-            first_party_referer = final_url
+            first_party_referer = f"{first_party_origin}/view_video.php?viewkey={video_id}"
         else:
             first_party_origin = base_headers["Origin"]
             first_party_referer = base_headers["Referer"]
@@ -1460,6 +1459,17 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                 if upload_date:
                     upload_date = upload_date.replace("/", "")
             if "/video/get_media" in video_url:
+                # The JSON metadata route is first-party only. Never forward
+                # origin/referer headers to a page-supplied foreign endpoint.
+                try:
+                    media_target = urllib.parse.urlsplit(video_url)
+                    if (media_target.scheme != "https" or media_target.port not in (None, 443)
+                            or media_target.username is not None or media_target.password is not None
+                            or (media_target.hostname or "").lower() != urllib.parse.urlsplit(first_party_origin).hostname
+                            or media_target.path != "/video/get_media"):
+                        continue
+                except ValueError:
+                    continue
                 medias = self._download_json(
                     video_url,
                     video_id,

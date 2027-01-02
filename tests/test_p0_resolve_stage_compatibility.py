@@ -613,3 +613,49 @@ def test_pornhub_extractor_imports_cleanly_under_python_isolated_mode():
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "3"
 
+
+
+@pytest.mark.parametrize(
+    ("target", "visible_notice", "evidence"),
+    [
+        ("https://www.pornhub.com/age-verification", "<h1>Verify your age</h1>", "age_verification_redirect"),
+        (_SYNTHETIC_URL, '<div class="geoBlocked">Unavailable in your country</div>', "geo_blocked_redirect"),
+        (f"https://www.pornhub.com/login?viewkey={_SYNTHETIC_VK}", "<p>Sign in to watch</p>", "login_redirect"),
+        (_SYNTHETIC_URL, '<div id="lockedPlayer">Locked video</div>', "login_redirect"),
+        (_SYNTHETIC_URL, '<div class="loginModal">Sign in to watch</div>', "login_redirect"),
+        (f"https://unrelated.example.test/view_video.php?viewkey={_SYNTHETIC_VK}", "", "redirect_missing_target"),
+        ("https://www.pornhub.com/view_video.php?viewkey=syn0000000002", "", "redirect_missing_target"),
+    ],
+)
+def test_stale_flashvars_never_override_visible_denial_or_wrong_video_identity(target, visible_notice, evidence):
+    yt_dlp = pytest.importorskip("yt_dlp")
+    page = _public_flashvars_html(extra_body=visible_notice)
+    calls = []
+
+    def responder(kind, req_url, kw):
+        calls.append(kind)
+        assert kind == "webpage"
+        return page, _FakeUrlHandle(target)
+
+    with pytest.raises(yt_dlp.utils.ExtractorError) as exc_info:
+        _run_pornhub_ie(yt_dlp, _SYNTHETIC_URL, responder)
+    assert exc_info.value.enc_evidence_hint == evidence
+    assert calls == ["webpage"]  # no media/API or TV fallback after a refusal
+
+
+def test_foreign_media_metadata_endpoint_is_not_called_with_first_party_headers():
+    yt_dlp = pytest.importorskip("yt_dlp")
+    page = _public_flashvars_html(media_defs=[{
+        "format": "mp4", "videoUrl": "https://unrelated.example.test/video/get_media", "quality": ["720"],
+    }])
+    calls = []
+
+    def responder(kind, req_url, kw):
+        calls.append(kind)
+        assert kind == "webpage"
+        return page, _FakeUrlHandle(req_url)
+
+    with pytest.raises(yt_dlp.utils.ExtractorError) as exc_info:
+        _run_pornhub_ie(yt_dlp, _SYNTHETIC_URL, responder)
+    assert exc_info.value.enc_evidence_hint == "extractor_no_formats"
+    assert calls == ["webpage"]

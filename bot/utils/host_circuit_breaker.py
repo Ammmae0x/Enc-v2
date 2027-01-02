@@ -418,11 +418,13 @@ class HostCircuitBreaker:
     def reset(self, host):
         from bot.utils.operations_audit import record
 
+        norm = normalize_host(host)
         with self.lock:
-            changed = self.hosts.pop(normalize_host(host), None) is not None
-        if changed:
+            changed = self.hosts.pop(norm, None) is not None
+        brake_changed = anomaly_brake.reset(norm)
+        if changed or brake_changed:
             record("host_breaker_reset")
-        return changed
+        return changed or brake_changed
 
     def snapshot(self):
         with self.lock:
@@ -467,6 +469,185 @@ class HostCircuitBreaker:
             return out
 
 
+_ANOMALY_AMBIGUOUS_CATEGORIES = frozenset(
+    {
+        "failed",
+        "unclassified",
+        "extractor_no_formats",
+        "signed_url_expired",
+        "session_expired",
+        "source_review",
+    }
+)
+_ANOMALY_CONFIRMED_GONE_CATEGORIES = frozenset({"expired_or_404"})
+_ANOMALY_SYSTEMIC_CATEGORIES = _ANOMALY_AMBIGUOUS_CATEGORIES | _ANOMALY_CONFIRMED_GONE_CATEGORIES
+
+
+@dataclass(slots=True)
+class _HostStreak:
+    category: str = ""
+    count: int = 0
+    first_ts: float = 0.0
+    last_ts: float = 0.0
+    until: float = 0.0
+    trips: int = 0
+
+
+class FailureAnomalyBrake:
+    """Conservative acquisition-speed brake for consecutive same-category download failures.
+
+    - Defers only the affected host when a single host exhibits repeated same-category failures
+      within `window_s` with zero intervening successes, leaving unrelated healthy hosts alone.
+    - Signals global acquisition pause only on multi-host systemic bursts (`>= global_threshold`
+      consecutive same-category failures across `>= global_min_hosts` distinct hosts in `window_s`).
+    - Never interrupts active encodes, deletes failure records, or clears the queue.
+    """
+
+    def __init__(
+        self,
+        clock=time.monotonic,
+        *,
+        window_s: float = 180.0,
+        host_ambiguous_threshold: int = 4,
+        host_confirmed_gone_threshold: int = 6,
+        global_threshold: int = 8,
+        global_min_hosts: int = 2,
+        base_cooldown_s: float = 120.0,
+        max_cooldown_s: float = 600.0,
+        max_hosts: int = 256,
+    ):
+        self.clock = clock
+        self.window_s = max(10.0, float(window_s))
+        self.host_ambiguous_threshold = max(2, int(host_ambiguous_threshold))
+        self.host_confirmed_gone_threshold = max(3, int(host_confirmed_gone_threshold))
+        self.global_threshold = max(4, int(global_threshold))
+        self.global_min_hosts = max(2, int(global_min_hosts))
+        self.base_cooldown_s = max(5.0, float(base_cooldown_s))
+        self.max_cooldown_s = max(self.base_cooldown_s, float(max_cooldown_s))
+        self.max_hosts = max(16, int(max_hosts))
+        self._hosts: OrderedDict[str, _HostStreak] = OrderedDict()
+        self._global: deque[tuple[float, str, str]] = deque(maxlen=max(32, self.global_threshold * 2))
+        self._lock = threading.Lock()
+
+    def _prune_locked(self, now: float) -> None:
+        cutoff = now - max(self.window_s, 1800.0)
+        for h, row in tuple(self._hosts.items()):
+            if row.last_ts < cutoff and now >= row.until:
+                del self._hosts[h]
+        while self._global and (now - self._global[0][0]) > self.window_s:
+            self._global.popleft()
+
+    def record_success(self, host: str) -> None:
+        norm = normalize_host(host)
+        with self._lock:
+            self._hosts.pop(norm, None)
+            self._global.clear()
+
+    def record_failure(
+        self,
+        host: str,
+        category: str,
+        *,
+        confirmed_permanent: bool = False,
+    ) -> dict[str, object]:
+        """Record one completed download failure attempt; return action metadata."""
+        norm = normalize_host(host)
+        cat = str(category or "").strip().lower() or "failed"
+        action: dict[str, object] = {
+            "host_deferred": False,
+            "pause_global": False,
+            "host": norm,
+            "category": cat,
+            "host_streak": 0,
+            "global_streak": 0,
+            "cooldown_s": 0.0,
+        }
+        if not norm or norm == "unknown" or cat not in _ANOMALY_SYSTEMIC_CATEGORIES:
+            # Do not let distinct auth/policy/paywall/geo/403 item denials trip this brake.
+            return action
+        with self._lock:
+            now = self.clock()
+            self._prune_locked(now)
+            row = self._hosts.get(norm)
+            if row is None:
+                row = _HostStreak()
+                self._hosts[norm] = row
+                while len(self._hosts) > self.max_hosts:
+                    self._hosts.popitem(last=False)
+            self._hosts.move_to_end(norm)
+            if row.category != cat or (now - row.first_ts) > self.window_s:
+                row.category = cat
+                row.count = 1
+                row.first_ts = now
+            else:
+                row.count += 1
+            row.last_ts = now
+
+            threshold = (
+                self.host_confirmed_gone_threshold
+                if confirmed_permanent and cat in _ANOMALY_CONFIRMED_GONE_CATEGORIES
+                else self.host_ambiguous_threshold
+            )
+            action["host_streak"] = row.count
+            if row.count >= threshold and now >= row.until:
+                row.trips = min(5, row.trips + 1)
+                cooldown_s = min(self.max_cooldown_s, self.base_cooldown_s * (2 ** (row.trips - 1)))
+                row.until = now + cooldown_s
+                action["host_deferred"] = True
+                action["cooldown_s"] = cooldown_s
+
+            if self._global and self._global[-1][2] != cat:
+                self._global.clear()
+            self._global.append((now, norm, cat))
+            g_count = len(self._global)
+            distinct_hosts = {item[1] for item in self._global if item[1] and item[1] != "unknown"}
+            action["global_streak"] = g_count
+            if g_count >= self.global_threshold and len(distinct_hosts) >= self.global_min_hosts:
+                action["pause_global"] = True
+                self._global.clear()
+            return action
+
+    def cooldown(self, host: str) -> float:
+        norm = normalize_host(host)
+        with self._lock:
+            now = self.clock()
+            row = self._hosts.get(norm)
+            if row is None:
+                return 0.0
+            if now >= row.until:
+                return 0.0
+            return row.until - now
+
+    def snapshot(self) -> list[dict[str, object]]:
+        with self._lock:
+            now = self.clock()
+            self._prune_locked(now)
+            out: list[dict[str, object]] = []
+            for host, row in reversed(self._hosts.items()):
+                rem = max(0.0, row.until - now)
+                if rem > 0.0 or row.count >= 2:
+                    out.append(
+                        {
+                            "host": host,
+                            "category": row.category,
+                            "streak": row.count,
+                            "cooldown_s": math.ceil(rem),
+                            "trips": row.trips,
+                        }
+                    )
+            return out
+
+    def reset(self, host: str | None = None) -> bool:
+        with self._lock:
+            if host is None:
+                changed = bool(self._hosts or self._global)
+                self._hosts.clear()
+                self._global.clear()
+                return changed
+            return self._hosts.pop(normalize_host(host), None) is not None
+
+
+anomaly_brake = FailureAnomalyBrake()
 breaker = HostCircuitBreaker()
 
 
@@ -513,6 +694,7 @@ _ITEM_SPECIFIC_403_MARKERS = (
     "signature expired", "expired signature", "signature has expired",
     "token expired", "expired token", "token has expired", "token is expired",
     "url expired", "url has expired", "link expired", "link has expired",
+    "signed media url expired",
     "request has expired", "nosuchkey", "does not exist",
     "private video", "content is private", "video is private", "file is private",
     "password-protected", "password required", "members only", "members-only",

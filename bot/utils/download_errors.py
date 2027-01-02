@@ -29,6 +29,7 @@ NON_LOGIN_BLOCK_CATEGORIES = frozenset(
         "extractor_no_formats",
         "tls_error",
         "expired_or_404",
+        "signed_url_expired",
         "live_stream",
         "height_cap",
         "non_video",
@@ -46,8 +47,10 @@ CANONICAL_DIAGNOSTIC_MAP: dict[str, str] = {
     "public_metadata_changed": "PUBLIC_METADATA_CHANGED",
     "cookie_config_error": "PUBLIC_METADATA_CHANGED",
     "expired_or_404": "MISSING_OR_EXPIRED_MEDIA",
+    "signed_url_expired": "SIGNED_URL_EXPIRED",
     "timeout": "TRANSIENT_NETWORK",
     "transient_network": "TRANSIENT_NETWORK",
+    "upstream_5xx": "TRANSIENT_NETWORK",
     "network": "TRANSIENT_NETWORK",
     "tls_error": "TRANSIENT_NETWORK",
     "rate_limited": "RATE_LIMITED",
@@ -69,6 +72,9 @@ CANONICAL_DIAGNOSTIC_MAP: dict[str, str] = {
     "corrupt_media": "CORRUPT_MEDIA",
     "non_video": "CORRUPT_MEDIA",
     "empty_body": "CORRUPT_MEDIA",
+    "failed": "UNCLASSIFIED",
+    "unclassified": "UNCLASSIFIED",
+    "source_review": "UNCLASSIFIED",
 }
 _CANONICAL_CODES = frozenset(CANONICAL_DIAGNOSTIC_MAP.values())
 

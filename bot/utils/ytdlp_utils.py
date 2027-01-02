@@ -664,10 +664,14 @@ def _public_worker_error(classified: dict[str, str], error_box: dict[str, Any]) 
         else "yt-dlp failed to fetch media. Check the URL, access requirements, and available space."
     )
     error.error_category = classified["category"]
+    evidence_code = classified.get("evidence_code")
+    if isinstance(evidence_code, str) and evidence_code:
+        error.evidence_code = evidence_code
     status = error_box.get("http_status")
-    error.status = status
-    if type(status) is int and 100 <= status <= 599:
-        error.http_status = status
+    clean_status = status if type(status) is int and 100 <= status <= 599 else None
+    error.status = clean_status
+    if clean_status is not None:
+        error.http_status = clean_status
     ra_hdr = error_box.get("retry_after")
     if ra_hdr not in (None, ""):
         error.headers = {"Retry-After": str(ra_hdr)}
@@ -1254,6 +1258,19 @@ def _is_retryable_token_error(error_box: dict[str, Any]) -> bool:
             "cloudflare",
             "just a moment",
             "captcha",
+            "auth token",
+            "authentication token",
+            "session token",
+            "access token",
+            "bearer token",
+            "oauth token",
+            "csrf token",
+            "xsrf token",
+            "api key",
+            "session expired",
+            "session has expired",
+            "auth expired",
+            "authorization expired",
         )
     ):
         return False

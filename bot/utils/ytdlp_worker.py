@@ -2878,8 +2878,14 @@ def main():
                     break
                 seen_ids.add(id(cur_exc))
                 if found_status is None:
-                    st = getattr(cur_exc, "status", None)
+                    st = getattr(cur_exc, "http_status", None)
                     if type(st) is not int:
+                        st = getattr(cur_exc, "status", None)
+                    if type(st) is not int and (
+                        hasattr(cur_exc, "response")
+                        or hasattr(cur_exc, "headers")
+                        or "httperror" in type(cur_exc).__name__.lower()
+                    ):
                         st = getattr(cur_exc, "code", None)
                     if type(st) is int and 100 <= st <= 599:
                         found_status = st
@@ -2919,7 +2925,13 @@ def main():
                 payload["retry_after"] = found_ra
             detail = _sanitize_detail(msg, max_len=300)
             captured_detail = str(_worker_telemetry.get("last_error") or "").strip()
-            if captured_detail and (not detail or (len(detail) < 40 and detail.lower() not in captured_detail.lower())):
+            detail_low = detail.lower()
+            is_generic_wrapper = (
+                not detail
+                or detail_low in ("failed", "error", "unknown error", "downloaderror")
+                or detail_low.startswith("yt-dlp exited with status")
+            )
+            if captured_detail and is_generic_wrapper:
                 detail = captured_detail
             if detail:
                 payload["detail"] = detail

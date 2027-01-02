@@ -22,7 +22,7 @@ from bot.workers.auto import transcode_retry as tr
     ("message", "http_status", "expected_cat", "expected_login_eligible"),
     [
         # False login-required / 403 qualifier cases
-        ("HTTP 403 Signature expired", 403, "expired_or_404", False),
+        ("HTTP 403 Signature expired", 403, "signed_url_expired", False),
         ("HTTP 403 NoSuchKey: object does not exist", 403, "expired_or_404", False),
         ("HTTP 403 rate limit exceeded", 403, "forbidden", False),
         ("HTTP 403 login unavailable", 403, "forbidden", False),
@@ -168,7 +168,7 @@ async def test_reproducible_local_fixture_http_matrix():
     expected = {
         "401": ("auth_required", True),
         "403-ip": ("forbidden", False),
-        "403-expired": ("expired_or_404", False),
+        "403-expired": ("signed_url_expired", False),
         "403-nosuchkey": ("expired_or_404", False),
         "404": ("expired_or_404", False),
         "410": ("expired_or_404", False),

@@ -66,8 +66,8 @@ from bot.workers.auto import transcode_retry as tr
             "Redirection detected; the video may be deleted or require login",
             "",
             None,
-            "expired_or_404",
-            "MISSING_OR_EXPIRED_MEDIA",
+            "failed",
+            "UNCLASSIFIED",
             False,
         ),
         (
@@ -95,21 +95,21 @@ from bot.workers.auto import transcode_retry as tr
             "CORRUPT_MEDIA",
             False,
         ),
-        # Expanded expired signed URL phrases on HTTP 403.
+        # Expanded expired signed URL phrases on HTTP 403 remain distinct from confirmed 404/410.
         (
             "ERROR: [Example] abc: Access denied: invalid token or expired signature",
             "",
             403,
-            "expired_or_404",
-            "MISSING_OR_EXPIRED_MEDIA",
+            "signed_url_expired",
+            "SIGNED_URL_EXPIRED",
             False,
         ),
         (
             "HTTP Error 403: link has expired",
             "",
             403,
-            "expired_or_404",
-            "MISSING_OR_EXPIRED_MEDIA",
+            "signed_url_expired",
+            "SIGNED_URL_EXPIRED",
             False,
         ),
         # Explicit HTTP 401 must not be shadowed by generic "sign in" wording.

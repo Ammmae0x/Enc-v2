@@ -726,9 +726,31 @@ _CHALLENGE_MARKERS = (
 )
 
 
-def _is_item_specific_403(message):
-    return (not any(marker in message for marker in _CHALLENGE_MARKERS)
-            and any(marker in message for marker in _ITEM_SPECIFIC_403_MARKERS))
+_ITEM_SPECIFIC_403_CATEGORIES = frozenset(
+    {"paywall", "age_verification_required", "session_expired", "signed_url_expired"}
+)
+_ITEM_SPECIFIC_403_EVIDENCE = frozenset(
+    {
+        "http_403_session_expired",
+        "http_403_signed_url_expired",
+        "http_403_nosuchkey",
+        "http_403_paywall",
+        "http_403_age_verification",
+    }
+)
+
+
+def _is_item_specific_403(message, exc=None):
+    if any(marker in message for marker in _CHALLENGE_MARKERS):
+        return False
+    if exc is not None:
+        cat = str(getattr(exc, "error_category", "") or "").strip().lower()
+        ev = str(getattr(exc, "evidence_code", "") or "").strip().lower()
+        if cat == "js_wall" or ev == "http_403_challenge":
+            return False
+        if cat in _ITEM_SPECIFIC_403_CATEGORIES or ev in _ITEM_SPECIFIC_403_EVIDENCE:
+            return True
+    return any(marker in message for marker in _ITEM_SPECIFIC_403_MARKERS)
 
 
 def _failure(exc):
@@ -738,7 +760,7 @@ def _failure(exc):
     if status == 401:
         return "401"
     if status == 403:
-        return None if _is_item_specific_403(message) else "403"
+        return None if _is_item_specific_403(message, exc) else "403"
     if status == 429:
         return "429"
     if isinstance(status, int) and 500 <= status < 600:

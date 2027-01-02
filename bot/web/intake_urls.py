@@ -100,7 +100,10 @@ async def enqueue_direct_url(
                 if type(raw_status) is not int:
                     raw_status = getattr(exc, "status", None)
                 http_status = raw_status if type(raw_status) is int and 100 <= raw_status <= 599 else None
-                classified = media_registry.classify_media_error(str(exc), http_status=http_status)
+                evidence_hint = str(getattr(exc, "evidence_code", "") or getattr(exc, "evidence_hint", "") or "")
+                classified = media_registry.classify_media_error(
+                    str(exc), http_status=http_status, evidence_hint=evidence_hint
+                )
                 status = 504 if isinstance(exc, TimeoutError) else 400
                 raise facade.APIError(classified["summary"], status) from exc
             force_name = facade._sanitize_optional_rename(data.get("rename")) if len(extracted["items"]) == 1 else None
@@ -487,7 +490,10 @@ async def enqueue_bulk_urls(
                     if type(raw_status) is not int:
                         raw_status = getattr(exc, "status", None)
                     http_status = raw_status if type(raw_status) is int and 100 <= raw_status <= 599 else None
-                    classified = media_registry.classify_media_error(err_msg, http_status=http_status)
+                    evidence_hint = str(getattr(exc, "evidence_code", "") or getattr(exc, "evidence_hint", "") or "")
+                    classified = media_registry.classify_media_error(
+                        err_msg, http_status=http_status, evidence_hint=evidence_hint
+                    )
                     errors.append({
                         "index": index,
                         "url": raw_url[:200],

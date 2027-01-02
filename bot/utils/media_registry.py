@@ -3904,9 +3904,11 @@ def classify_media_error(
             "no metadata found",
             "metadata not found",
             "requested format not found",
+            "requested format is not available",
             "format not found",
             "unable to extract flashvars",
             "unable to extract video",
+            "unable to extract metadata",
             "failed to parse json",
             "jsondecodeerror",
         )

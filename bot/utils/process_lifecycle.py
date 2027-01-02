@@ -56,7 +56,7 @@ def _signal(proc, group, force):
             return
         except OSError:
             pass
-    if proc.returncode is None:
+    if getattr(proc, "returncode", None) is None:
         with contextlib.suppress(OSError, AttributeError):
             if force or not hasattr(proc, "terminate"):
                 proc.kill()
@@ -100,7 +100,7 @@ async def reap_child(
                 group
                 or waiter in pending
                 or waiter.cancelled()
-                or (proc.returncode is None and hasattr(proc, "terminate"))
+                or (hasattr(proc, "terminate") and getattr(proc, "returncode", None) is None)
             ):
                 _signal(proc, group, True)
             if pending:

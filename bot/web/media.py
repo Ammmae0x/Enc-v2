@@ -8,7 +8,7 @@ import os
 import re
 import time
 from collections import OrderedDict
-from contextlib import AsyncExitStack, aclosing, asynccontextmanager, suppress
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from io import BytesIO
 from urllib.parse import quote
 
@@ -524,10 +524,13 @@ async def _frame_diagnostics(pipe):
 
 
 async def _extract_dashboard_frame(path, seconds, width, height, quality, *, measured=False):
+    from bot.utils.process_lifecycle import _group, _signal, reap_child, spawn_child
+
     filters = display_frame_scale(width, height)
     if measured:
         filters = "showinfo=checksum=0," + filters
-    proc = await asyncio.create_subprocess_exec(
+    proc = await spawn_child(
+        asyncio.create_subprocess_exec,
         "ffmpeg",
         "-nostdin",
         "-loglevel",
@@ -574,28 +577,19 @@ async def _extract_dashboard_frame(path, seconds, width, height, quality, *, mea
         if diagnostic is not None:
             actual_time = await asyncio.shield(diagnostic)
     except (TimeoutError, asyncio.CancelledError, web.HTTPNotFound, _FrameTooLarge):
-        with suppress(ProcessLookupError):
-            proc.kill()
-        # Keep the caller's frame slot held until FFmpeg and its pipe have
-        # finished, even if a browser disconnect and a timeout both cancel us.
-        async def drain():
+        # Kill the isolated process group immediately so no descendant keeps
+        # stdout/stderr open and stalls frame_lock cleanup.
+        _signal(proc, _group(proc), True)
+
+        async def drain_stdout():
             while await proc.stdout.read(65536):
                 pass
-            await proc.wait()
-            if diagnostic is not None:
-                await diagnostic
 
-        cleanup = asyncio.create_task(drain())
-        try:
-            await asyncio.shield(cleanup)
-        except asyncio.CancelledError:
-            completion = asyncio.gather(cleanup, return_exceptions=True)
-            while not completion.done():
-                try:
-                    await asyncio.shield(completion)
-                except asyncio.CancelledError:
-                    continue
-            raise
+        readers = (
+            asyncio.create_task(drain_stdout()),
+            *(() if diagnostic is None else (diagnostic,)),
+        )
+        await reap_child(proc, grace=2.0, readers=readers, stopped=True)
         raise
     if proc.returncode or not data or len(data) > 262144:
         raise web.HTTPNotFound()

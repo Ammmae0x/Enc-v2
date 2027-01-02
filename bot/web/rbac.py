@@ -289,7 +289,12 @@ def required_permission(method: str, path: str) -> str:
         "/api/settings/source-sessions",
     ) or p.startswith("/api/settings/source-sessions/"):
         return "owner"
-    if m == "POST" and p in ("/api/ops/drain", "/api/queue/drain"):
+    if m == "POST" and p in (
+        "/api/ops/drain",
+        "/api/queue/drain",
+        "/api/keys/create",
+        "/api/keys/revoke",
+    ):
         return "owner"
     if p in _ADMIN_EXACT or p.startswith(_ADMIN_PREFIXES):
         return "admin"

@@ -617,6 +617,17 @@ def _copy_diagnostic_fields(src: dict[str, Any], dst: dict[str, Any]) -> None:
         dst["origin_id"] = safe_origin_id(src.get("origin_id"), origin)
 
 
+def _failed_record_timestamp(value: Any) -> float | None:
+    """Preserve valid historical times; unknown times must not look recent."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        timestamp = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return timestamp if math.isfinite(timestamp) and timestamp >= 0 else None
+
+
 def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:
     from . import transcode as facade
 
@@ -650,7 +661,7 @@ def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:
         "category": _failed_record_category(item, str(item.get("category") or "CODEC_CONFIG")),
         "is_transient": _failed_record_is_transient(item, item.get("is_transient", False)),
         **failure_playbook(item),
-        "timestamp": float(item.get("timestamp") or facade.time.time()),
+        "timestamp": _failed_record_timestamp(item.get("timestamp")),
         "job_entry": ser_entry,
         "queue_meta": ser_meta,
     }
@@ -691,7 +702,7 @@ def _deserialize_failed_job_record(raw: dict[str, Any]) -> dict[str, Any]:
         "category": _failed_record_category(raw, cat),
         "is_transient": _failed_record_is_transient(raw, is_trans),
         **failure_playbook(raw),
-        "timestamp": float(raw.get("timestamp") or facade.time.time()),
+        "timestamp": _failed_record_timestamp(raw.get("timestamp")),
         "job_entry": restored_entry,
         "queue_meta": raw.get("queue_meta")
         if isinstance(raw.get("queue_meta"), dict)
@@ -783,11 +794,8 @@ def _recent_failure_metrics(records, *, now: float) -> dict[str, int]:
     for row in records:
         if not isinstance(row, dict) or row.get("err_type") in ("CANCELLED", "SHUTDOWN"):
             continue
-        try:
-            timestamp = float(row.get("timestamp"))
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if now - _RECENT_FAILURE_WINDOW_SECONDS <= timestamp <= now:
+        timestamp = _failed_record_timestamp(row.get("timestamp"))
+        if timestamp is not None and now - _RECENT_FAILURE_WINDOW_SECONDS <= timestamp <= now:
             recent.append(row)
     return {
         "recent_failures": len(recent),

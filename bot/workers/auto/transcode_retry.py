@@ -1191,6 +1191,10 @@ def _record_failed_job(
         is_trans = failure["is_transient"] = False
         failure["recovery_category"] = "auth_or_policy"
         failure["recovery_action"] = RECOVERY_ACTIONS["auth_or_policy"]
+    # Quarantine admission and owner notices consume the live retry flag
+    # before persistence. Use the same evidence-based projection as the
+    # serialized/restored record so a stale text hint cannot disagree.
+    is_trans = failure["is_transient"] = _failed_record_is_transient(failure, is_trans)
     failed_list.append(failure)
     from bot.utils import db_utils, quarantine_utils
     from bot.utils.smart_ops import outcome

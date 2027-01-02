@@ -46,17 +46,18 @@ async def sanity(out, expected, need_audio, *, reference=None, picture_duration=
             or min(p["width"], p["height"]) <= 0
         ):
             return False, "Missing or invalid video stream"
-        if p["duration"] <= 0 or (
-            expected > 0 and abs(p["duration"] - expected) > expected * tolerance
-        ):
-            return (
-                False,
-                f"Duration mismatch ({p['duration']:.2f}s vs {expected:.2f}s expected)",
-            )
-        from bot.utils.media_timing import check_picture_duration
+        from bot.utils.media_timing import check_picture_duration, elapsed_container_duration
 
         if reason := check_picture_duration(p, picture_duration, tolerance):
             return False, reason
+        duration = elapsed_container_duration(p)
+        if duration <= 0 or (
+            expected > 0 and abs(duration - expected) > expected * tolerance
+        ):
+            return (
+                False,
+                f"Duration mismatch ({duration:.2f}s vs {expected:.2f}s expected)",
+            )
         if need_audio and not p["has_audio"]:
             return False, "Missing expected audio"
         if reference is not None:

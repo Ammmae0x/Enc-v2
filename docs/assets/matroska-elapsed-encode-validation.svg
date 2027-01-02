@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" role="img" aria-labelledby="title desc">
+  <title id="title">Absolute Matroska timestamps versus elapsed encode duration</title>
+  <desc id="desc">Controlled 36-frame 12 fps source begins at timestamp five seconds and ends at eight. Ordinary re-encoding normalizes timestamps to zero through three. Previously the eight-second metadata caused rejection of the valid three-second output. The packet witness establishes three seconds; mixed streams and ambiguous metadata remain unchanged.</desc>
+  <rect width="960" height="400" fill="#f6f8fc" rx="14"/>
+  <g font-family="system-ui,sans-serif" fill="#18253e">
+    <text x="30" y="39" font-size="24" font-weight="700">Matroska: timestamp endpoint ≠ elapsed duration</text>
+    <text x="30" y="65" font-size="14" fill="#53647d">Controlled neutral FFmpeg fixture · 36 frames · 12 fps · no audio</text>
+    <rect x="30" y="86" width="900" height="160" rx="12" fill="#fff" stroke="#d6deec"/>
+    <text x="50" y="116" font-size="15" font-weight="600">Source packet timeline</text>
+    <line x1="250" y1="141" x2="850" y2="141" stroke="#a8b5c9" stroke-width="2"/>
+    <rect x="625" y="127" width="225" height="28" rx="6" fill="#2879cb"/>
+    <text x="737" y="146" text-anchor="middle" font-size="14" fill="#fff" font-weight="600">3 s video</text>
+    <text x="250" y="176" text-anchor="middle" font-size="14">0 s</text>
+    <text x="625" y="176" text-anchor="middle" font-size="14">5 s</text>
+    <text x="850" y="176" text-anchor="middle" font-size="14">8 s</text>
+    <text x="50" y="214" font-size="15" font-weight="600">Re-encoded output</text>
+    <rect x="250" y="195" width="225" height="28" rx="6" fill="#2879cb"/>
+    <text x="363" y="214" text-anchor="middle" font-size="14" fill="#fff" font-weight="600">3 s video</text>
+    <text x="485" y="214" font-size="14" fill="#53647d">timestamps reset</text>
+    <rect x="30" y="262" width="438" height="103" rx="12" fill="#fff0ef" stroke="#efb9b4"/>
+    <text x="48" y="290" font-size="15" font-weight="700" fill="#9c2e24">BEFORE · REJECT</text>
+    <text x="48" y="317" font-size="19" font-weight="600">Expected 8 s; output 3 s</text>
+    <text x="48" y="342" font-size="14">False 62.5% duration mismatch</text>
+    <rect x="482" y="262" width="448" height="103" rx="12" fill="#e7f7ee" stroke="#a9d6bf"/>
+    <text x="500" y="290" font-size="15" font-weight="700" fill="#186744">AFTER · ACCEPT</text>
+    <text x="500" y="317" font-size="19" font-weight="600">Expected 3 s; output 3 s</text>
+    <text x="500" y="342" font-size="14">Existing packet witness + matching endpoint</text>
+    <text x="30" y="388" font-size="12" fill="#53647d">No correction without a packet witness or for mixed-stream timelines. Local reproduction, not production evidence.</text>
+  </g>
+</svg>

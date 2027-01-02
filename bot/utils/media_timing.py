@@ -133,6 +133,33 @@ def measured_picture_span(meta: dict, track: dict) -> tuple[float, float]:
     return start, duration
 
 
+
+def elapsed_container_duration(meta: dict[str, Any]) -> float:
+    """Correct a verified absolute Matroska endpoint for a picture-only file.
+
+    Never shorten mixed-stream media: another track may extend the timeline.
+    Require the bounded packet witness, matching start and endpoint, rather
+    than guessing from a nonzero timestamp or a duration tag alone.
+    """
+    duration = _parse_duration_any(meta.get("duration"))
+    streams = meta.get("streams") or ()
+    videos = meta.get("video_streams") or ()
+    if len(streams) != 1 or len(videos) != 1 or streams[0] != videos[0]:
+        return duration
+    track = videos[0]
+    if not isinstance(track, dict) or not matroska_nonzero_timestamp_origin(meta, track):
+        return duration
+    origin = _parse_pos_float((meta.get("format") or {}).get("start_time"))
+    first = _parse_pos_float(track.get("start_time"))
+    length = _parse_duration_any(track.get("picture_duration"))
+    tag = _tagged_duration(track.get("tags"))
+    if (origin and origin == first and length and tag
+            and abs(duration - tag) <= .005
+            and abs(duration - (origin + length)) <= .005):
+        return length
+    return duration
+
+
 def expected_picture_duration(meta, cmd, source_offset, window):
     """Intersect the mapped source video with the intended output window."""
     if not isinstance(cmd, (list, tuple)) or "-vn" in cmd:

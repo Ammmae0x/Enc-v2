@@ -56,8 +56,10 @@ async def test_output_validator_rejects_short_picture_hidden_by_absolute_timesta
     assert not valid and "Video duration too short" in reason
 
     # Same file is a valid three-second picture when that is the contract.
-    assert (await validate_output_file(str(path), input_duration=8, picture_duration=3))[0]
-    assert (await quality_utils.sanity(str(path), 8, False, picture_duration=3))[0]
+    assert not (await validate_output_file(str(path), input_duration=8, picture_duration=3))[0]
+    assert not (await quality_utils.sanity(str(path), 8, False, picture_duration=3))[0]
+    assert (await validate_output_file(str(path), input_duration=3, picture_duration=3))[0]
+    assert (await quality_utils.sanity(str(path), 3, False, picture_duration=3))[0]
 
 
 def test_missing_packet_witness_does_not_establish_picture_length():
@@ -71,3 +73,42 @@ def test_missing_packet_witness_does_not_establish_picture_length():
     # A genuine duration field or measured packet span takes precedence.
     for key in ("duration", "picture_duration"):
         assert media_timing.measured_picture_span(profile, {**track, key: 3}) == (0, 3)
+
+
+@pytest.mark.parametrize("origin", [0, 5])
+async def test_normalized_encode_uses_elapsed_input_duration(tmp_path, origin):
+    from bot.utils.os_utils import get_file_duration
+
+    source = tmp_path / "source.mkv"
+    output = tmp_path / "output.mkv"
+    await asyncio.to_thread(_fixture, source, "libx264", origin)
+    await asyncio.to_thread(subprocess.run, [
+        "ffmpeg", "-v", "error", "-i", str(source), "-map", "0:v:0",
+        "-c:v", "libx265", "-threads", "1", "-x265-params", "pools=1:frame-threads=1",
+        str(output),
+    ], check=True, timeout=20, capture_output=True)
+    expected = await get_file_duration(str(source))
+    actual = await get_file_duration(str(output))
+    assert actual == pytest.approx(3, abs=.01)
+    valid, reason = await validate_output_file(str(output), str(source), expected, picture_duration=3)
+    assert valid, reason
+    assert expected == pytest.approx(3, abs=.01)
+    assert (await quality_utils.sanity(str(output), expected, False, picture_duration=3))[0]
+
+@pytest.mark.parametrize("case", ["audio", "subtitle", "other", "missing_witness", "relative_duration", "zero_origin", "uncorroborated_tag"])
+def test_elapsed_container_duration_preserves_unproven_or_mixed_timing(case):
+    track = {"codec_type": "video", "start_time": "5", "picture_duration": 3,
+             "tags": {"DURATION": "00:00:08.000"}}
+    fmt = {"format_name": "matroska,webm", "start_time": "5"}
+    meta = {"duration": 8, "format": fmt, "streams": [track], "video_streams": [track]}
+    if case in ("audio", "subtitle", "other"):
+        meta["streams"].append({"codec_type": case})
+    elif case == "missing_witness":
+        track.pop("picture_duration")
+    elif case == "relative_duration":
+        meta["duration"] = 3
+    elif case == "zero_origin":
+        fmt["start_time"] = "0"
+    elif case == "uncorroborated_tag":
+        track["tags"]["DURATION"] = "00:00:09.000"
+    assert media_timing.elapsed_container_duration(meta) == meta["duration"]

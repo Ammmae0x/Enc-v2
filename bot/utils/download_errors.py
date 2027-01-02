@@ -156,6 +156,12 @@ def sanitize_retry_decision(value: Any) -> str:
 def sanitize_elapsed_ms(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
+    # JSON integers can exceed the floating-point range. Clamp before
+    # conversion so optional diagnostic data cannot abort failure recovery.
+    if isinstance(value, int):
+        if value < 0:
+            return None
+        value = min(value, 86_400_000)
     val = float(value)
     if not math.isfinite(val) or val < 0.0:
         return None

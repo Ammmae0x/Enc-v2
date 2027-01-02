@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="322" viewBox="0 0 880 322" role="img" aria-labelledby="title desc">
+<title id="title">Optional timing fields no longer block failed-job restore</title>
+<desc id="desc">Controlled two-job fixture: zero restored before when one optional timing exceeded floating point range; two restored after clamping. Eight of sixteen tests failed before and all sixteen passed after.</desc>
+<rect width="880" height="322" rx="16" fill="#111827"/>
+<g font-family="system-ui, sans-serif" fill="#f8fafc">
+<text x="32" y="44" font-size="23" font-weight="700">Timing telemetry must not block job recovery</text>
+<text x="32" y="74" font-size="14" fill="#cbd5e1">Offline fixture • two recoverable jobs, one oversized JSON timing field</text>
+<rect x="32" y="99" width="398" height="158" rx="12" fill="#1f2937"/>
+<text x="52" y="126" font-size="15" fill="#fca5a5" font-weight="700">BEFORE · OverflowError</text>
+<text x="52" y="171" font-size="36" font-weight="700">0 / 2</text>
+<text x="52" y="195" font-size="15">jobs restored from disk</text>
+<rect x="52" y="213" width="70" height="22" rx="5" fill="#b91c1c"/>
+<rect x="130" y="213" width="70" height="22" rx="5" fill="#b91c1c"/>
+<rect x="450" y="99" width="398" height="158" rx="12" fill="#1f2937"/>
+<text x="470" y="126" font-size="15" fill="#86efac" font-weight="700">AFTER · bounded conversion</text>
+<text x="470" y="171" font-size="36" font-weight="700">2 / 2</text>
+<text x="470" y="195" font-size="15">jobs restored, identity unchanged</text>
+<rect x="470" y="213" width="70" height="22" rx="5" fill="#15803d"/>
+<rect x="548" y="213" width="70" height="22" rx="5" fill="#15803d"/>
+<text x="32" y="289" font-size="15" fill="#cbd5e1">Regression checks: 8/16 → 16/16; positive values cap at 24 h, negative values discarded.</text>
+</g></svg>

@@ -1294,7 +1294,7 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                 evidence_hint="metadata_identity_mismatch", video_id=video_id,
             )
 
-        video_urls: list[tuple[str, int | None]] = []
+        video_urls: list[tuple[str, int | None, str]] = []
         video_urls_set: set[str] = set()
         subtitles: dict[str, list[dict[str, str]]] = {}
 
@@ -1313,9 +1313,35 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                     if not video_url or not isinstance(video_url, str) or video_url in video_urls_set:
                         continue
                     video_urls_set.add(video_url)
-                    video_urls.append((video_url, int_or_none(definition.get("quality"))))
+                    fmt_hint = str(definition.get("format") or "").strip().lower()
+                    video_urls.append((video_url, int_or_none(definition.get("quality")), fmt_hint))
         else:
             thumbnail, duration = None, None
+
+        def _split_outside_quotes(text: str, delim: str) -> list[str]:
+            parts: list[str] = []
+            buf: list[str] = []
+            quote = ""
+            escaped = False
+            for ch in text:
+                if quote:
+                    buf.append(ch)
+                    if escaped:
+                        escaped = False
+                    elif ch == "\\":
+                        escaped = True
+                    elif ch == quote:
+                        quote = ""
+                elif ch in ("'", '"'):
+                    quote = ch
+                    buf.append(ch)
+                elif ch == delim:
+                    parts.append("".join(buf))
+                    buf = []
+                else:
+                    buf.append(ch)
+            parts.append("".join(buf))
+            return parts
 
         def extract_js_vars(page_html: str, pattern: str, default: Any = NO_DEFAULT) -> dict[str, str]:
             assignments = self._search_regex(pattern, page_html, "encoded url", default=default)
@@ -1325,14 +1351,15 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
 
             def parse_js_value(inp: str) -> str:
                 inp = re.sub(r"/\*(?:(?!\*/).)*?\*/", "", inp)
-                if "+" in inp:
-                    return functools.reduce(operator.concat, map(parse_js_value, inp.split("+")))
+                plus_parts = _split_outside_quotes(inp, "+")
+                if len(plus_parts) > 1:
+                    return functools.reduce(operator.concat, map(parse_js_value, plus_parts))
                 inp = inp.strip()
                 if inp in js_vars:
                     return js_vars[inp]
                 return remove_quotes(inp)
 
-            for assn in assignments.split(";"):
+            for assn in _split_outside_quotes(assignments, ";"):
                 assn = assn.strip()
                 if not assn or "=" not in assn:
                     continue
@@ -1341,11 +1368,11 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                 js_vars[vname.strip()] = parse_js_value(value)
             return js_vars
 
-        def add_video_url(video_url: Any) -> None:
+        def add_video_url(video_url: Any, fmt_hint: str = "") -> None:
             v_url = url_or_none(video_url)
             if not v_url or v_url in video_urls_set:
                 return
-            video_urls.append((v_url, None))
+            video_urls.append((v_url, None, fmt_hint))
             video_urls_set.add(v_url)
 
         def parse_quality_items(quality_items: str) -> None:
@@ -1354,7 +1381,7 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                 return
             for item in q_items:
                 if isinstance(item, dict):
-                    add_video_url(item.get("url"))
+                    add_video_url(item.get("url"), str(item.get("format") or "").strip().lower())
 
         if not video_urls:
             format_prefixes = ("media", "quality", "qualityItems")
@@ -1377,7 +1404,24 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
             add_video_url(dl_m.group("url"))
 
         if not video_urls:
-            # Bounded legacy TV layout fallback: never let a TV redirect mask a PC layout defect.
+            # Bounded legacy TV layout fallback: never let a TV redirect mask a PC layout defect
+            # or pollute the shared cookiejar with platform=tv after returning.
+            cjar = getattr(getattr(self, "_downloader", None), "cookiejar", None)
+            prev_platform_cookies = []
+
+            def _platform_cookie_for_site(cookie):
+                domain = (cookie.domain or "").lstrip(".").lower()
+                root = host.lower().removeprefix("www.")
+                return cookie.name == "platform" and (domain == root or domain.endswith("." + root))
+
+            if cjar is not None:
+                try:
+                    prev_platform_cookies = [
+                        c for c in cjar
+                        if _platform_cookie_for_site(c)
+                    ]
+                except Exception:
+                    prev_platform_cookies = []
             try:
                 self._set_cookie(host, "platform", "tv")
                 tv_page, tv_urlh = self._download_webpage_handle(
@@ -1392,8 +1436,23 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                     if isinstance(tv_vars, dict) and tv_vars.get("mediastring"):
                         add_video_url(tv_vars["mediastring"])
             except ExtractorError as exc:
-                if getattr(exc, "enc_evidence_hint", "") not in ("", "redirect_missing_target"):
+                tv_status = _http_error_status(exc)
+                if (
+                    getattr(exc, "enc_evidence_hint", "") not in ("", "redirect_missing_target")
+                    or (tv_status is not None and tv_status in (401, 403, 429))
+                    or (tv_status is not None and 500 <= tv_status <= 599)
+                ):
                     raise
+            finally:
+                if cjar is not None:
+                    try:
+                        for c in list(cjar):
+                            if _platform_cookie_for_site(c):
+                                cjar.clear(domain=c.domain, path=c.path, name=c.name)
+                        for old_c in prev_platform_cookies:
+                            cjar.set_cookie(old_c)
+                    except Exception:
+                        pass
 
         if not video_urls:
             _raise_structured_extractor_error(
@@ -1440,17 +1499,18 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
         upload_date = None
         formats: list[dict[str, Any]] = []
 
-        def add_format(format_url: str, height: int | None = None) -> None:
+        def add_format(format_url: str, height: int | None = None, fmt_hint: str = "") -> None:
             headers = self._get_headers(host)
             ext = determine_ext(format_url)
-            if ext == "mpd":
+            hint = str(fmt_hint or "").strip().lower()
+            if ext == "mpd" or hint in ("mpd", "dash"):
                 formats.extend(
                     self._extract_mpd_formats(
                         format_url, video_id, mpd_id="dash", fatal=False, headers=headers
                     )
                 )
                 return
-            if ext == "m3u8":
+            if ext == "m3u8" or hint == "hls":
                 formats.extend(
                     self._extract_m3u8_formats(
                         format_url,
@@ -1467,24 +1527,31 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                 height = int_or_none(
                     self._search_regex(r"(?P<height>\d+)[pP]?_\d+[kK]", format_url, "height", default=None)
                 )
-            formats.append(
-                {
-                    "url": format_url,
-                    "format_id": format_field(height, None, "%dp"),
-                    "height": height,
-                }
-            )
+            fmt_entry: dict[str, Any] = {
+                "url": format_url,
+                "format_id": format_field(height, None, "%dp"),
+                "height": height,
+            }
+            if ext in ("mp4", "webm", "mov", "m4v", "flv"):
+                fmt_entry["ext"] = ext
+            elif hint in ("mp4", "webm", "mov", "m4v", "flv"):
+                fmt_entry["ext"] = hint
+            formats.append(fmt_entry)
 
-        for video_url, height in video_urls:
+        for video_url, height, fmt_hint in video_urls:
             if not upload_date:
                 upload_date = self._search_regex(r"/(\d{6}/\d{2})/", video_url, "upload data", default=None)
                 if upload_date:
                     upload_date = upload_date.replace("/", "")
             if "/video/get_media" in video_url:
-                # The JSON metadata route is first-party only. Never forward
+                # The JSON metadata route is first-party only. Resolve leading-slash
+                # relative routes strictly against first_party_origin; never forward
                 # origin/referer headers to a page-supplied foreign endpoint.
+                candidate_url = video_url
+                if candidate_url.startswith("/") and not candidate_url.startswith("//"):
+                    candidate_url = urllib.parse.urljoin(f"{first_party_origin}/", candidate_url)
                 try:
-                    media_target = urllib.parse.urlsplit(video_url)
+                    media_target = urllib.parse.urlsplit(candidate_url)
                     if (media_target.scheme != "https" or media_target.port not in (None, 443)
                             or media_target.username is not None or media_target.password is not None
                             or (media_target.hostname or "").lower() != urllib.parse.urlsplit(first_party_origin).hostname
@@ -1492,13 +1559,22 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                         continue
                 except ValueError:
                     continue
-                medias = self._download_json(
-                    video_url,
-                    video_id,
-                    fatal=False,
-                    headers=api_headers,
-                    impersonate=True,
-                )
+                try:
+                    medias = self._download_json(
+                        candidate_url,
+                        video_id,
+                        fatal=True,
+                        headers=api_headers,
+                        impersonate=True,
+                    )
+                except ExtractorError as exc:
+                    gm_status = _http_error_status(exc)
+                    if gm_status in (401, 403, 429) or (gm_status is not None and 500 <= gm_status <= 599):
+                        # These are all requests to the same first-party endpoint.
+                        # Stop on a denial or outage instead of probing alternate
+                        # format parameters after a server-side refusal.
+                        raise
+                    continue
                 if isinstance(medias, list):
                     for media in medias:
                         if not isinstance(media, dict):
@@ -1506,9 +1582,13 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                         media_url = url_or_none(media.get("videoUrl"))
                         if not media_url:
                             continue
-                        add_format(media_url, int_or_none(media.get("quality")))
+                        add_format(
+                            media_url,
+                            int_or_none(media.get("quality")),
+                            str(media.get("format") or "").strip().lower(),
+                        )
                 continue
-            add_format(video_url, height)
+            add_format(video_url, height, fmt_hint)
 
         if not formats:
             _raise_structured_extractor_error(

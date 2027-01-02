@@ -165,6 +165,9 @@ async def bulk_remove_queue(data: dict[str, facade.Any], *, save_fn=None) -> dic
                 return False
         return True
 
+    from bot.utils.operations_audit import _ACTOR as _audit_actor
+
+    principal = _audit_actor.get()
     filters = target_host, target_contains, min_bytes, max_bytes
     saver = save_fn if save_fn is not None else facade.db_utils.save2db_queue_and_batches
     async with queue_lock, batch_lock:
@@ -174,7 +177,7 @@ async def bulk_remove_queue(data: dict[str, facade.Any], *, save_fn=None) -> dic
             if qid not in protected and _matches(entry, facade._bot.queue_meta.get(qid))
         )
         rev = facade._bot.queue_version
-        review = (filters, rev, matched_keys)
+        review = (principal, filters, rev, matched_keys)
         now = facade._preview_clock()
         while facade._delete_reviews:
             oldest = next(iter(facade._delete_reviews))
@@ -198,8 +201,11 @@ async def bulk_remove_queue(data: dict[str, facade.Any], *, save_fn=None) -> dic
                 "preview_token": token,
             }
         token = data.get("preview_token")
-        record = facade._delete_reviews.pop(token, None) if isinstance(token, str) else None
-        if (not record or record[1] != review or type(data.get("revision")) is not int
+        record = facade._delete_reviews.get(token) if isinstance(token, str) else None
+        if not record or record[1][0] != principal:
+            raise facade.web.HTTPConflict()
+        del facade._delete_reviews[token]
+        if (record[1] != review or type(data.get("revision")) is not int
                 or data["revision"] != rev):
             raise facade.web.HTTPConflict()
         if not matched_keys:

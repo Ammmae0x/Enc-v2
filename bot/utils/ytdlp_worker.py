@@ -2296,6 +2296,14 @@ _worker_telemetry: dict = {
 }
 
 
+def _reset_worker_telemetry():
+    """Every logical download starts with its own stage/error witnesses."""
+    _worker_telemetry.update(
+        dl_start_ts=None, resolve_done_ts=None, dl_end_ts=None,
+        extractor="", last_error="",
+    )
+
+
 def _sanitize_extractor_id(raw):
     text = str(raw or "").strip().lower()
     if not text or "://" in text or "?" in text or "&" in text or "/" in text or "@" in text:
@@ -2680,6 +2688,10 @@ def _run_extract(GuardedDL, config, *, auth_guard=None):
 
 
 def _run_download(GuardedDL, config, *, auth_guard=None):
+    # Normal CLI workers handle one download, but this function is also
+    # invoked independently by diagnostics and test harnesses. Never reuse
+    # a previous attempt's process_info timestamp or extractor/error fields.
+    _reset_worker_telemetry()
     authorized_mode = auth_guard is not None
     raw_height = config.get("height", "best")
     height_cap = (
@@ -3043,15 +3055,7 @@ def _append_extra_sys_path(paths):
 def main():
     global _active_auth_guard
     authorized_mode = False
-    _worker_telemetry.update(
-        {
-            "dl_start_ts": None,
-            "resolve_done_ts": None,
-            "dl_end_ts": None,
-            "extractor": "",
-            "last_error": "",
-        }
-    )
+    _reset_worker_telemetry()
     try:
         config = json.loads(sys.stdin.readline())
         raw_auth = config.pop("authorized_source_profile", None)

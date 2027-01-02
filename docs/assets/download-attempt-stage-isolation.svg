@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 310" role="img" aria-labelledby="title desc">
+<title id="title">Sequential download diagnostic stage isolation</title>
+<desc id="desc">Controlled regression: second attempt resolves for three seconds but never transfers. Old stage inherited download from first attempt, new stage is resolve with correct timing.</desc>
+<rect width="940" height="310" rx="15" fill="#111b2c"/>
+<g font-family="Arial,sans-serif" fill="#edf3ff">
+<text x="28" y="36" font-size="23" font-weight="bold">Do not inherit a previous attempt’s evidence</text>
+<text x="28" y="61" font-size="13" fill="#aabbd5">Controlled sequential worker test • monotonic clock (seconds)</text>
+<rect x="28" y="85" width="884" height="60" rx="8" fill="#223149"/>
+<text x="44" y="108" font-size="15">Attempt 1: 10.0 → 12.5 s</text>
+<text x="44" y="129" font-size="13">Resolution 0.5 s; transfer 2.0 s; failure</text>
+<rect x="380" y="103" width="55" height="23" rx="3" fill="#5fc4bc"/>
+<rect x="435" y="103" width="220" height="23" rx="3" fill="#6b8ec8"/>
+<text x="674" y="119" font-size="14">stage = download</text>
+<rect x="28" y="157" width="884" height="59" rx="8" fill="#223149"/>
+<text x="44" y="180" font-size="15">Attempt 2: 20.0 → 23.0 s</text>
+<text x="44" y="200" font-size="13">Resolution 3.0 s; no transfer</text>
+<rect x="380" y="175" width="330" height="23" rx="3" fill="#5fc4bc"/>
+<text x="727" y="191" font-size="14">stage = resolve</text>
+<rect x="28" y="230" width="436" height="58" rx="8" fill="#582e36"/>
+<text x="44" y="253" font-size="15" font-weight="bold">Before: stale download stage, extractor</text>
+<text x="44" y="272" font-size="13">No valid current-attempt timing</text>
+<rect x="476" y="230" width="436" height="58" rx="8" fill="#214b49"/>
+<text x="492" y="253" font-size="15" font-weight="bold">After: resolve_ms = 3000; no download_ms</text>
+<text x="492" y="272" font-size="13">Fresh stage and extractor state for each call</text>
+</g></svg>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 440" width="1000" height="440">
+  <rect width="1000" height="440" rx="20" fill="#101827"/>
+  <g font-family="Arial,sans-serif" fill="#e3eaf5">
+    <text x="35" y="43" font-size="24" font-weight="bold">Backup restore: failure after queue persistence</text>
+    <text x="35" y="70" font-size="14" fill="#a8b6cc">Controlled failure-injection model • old receipt F1, imported receipt F2 • not a live MongoDB trace</text>
+    <rect x="35" y="95" width="930" height="125" rx="12" fill="#34202c"/>
+    <text x="52" y="125" font-size="19" font-weight="bold" fill="#ffb2b2">Before</text>
+    <text x="52" y="158" font-size="16">F1 → publish F2 → snapshot F2 → Mongo applies F2 / loses ACK</text>
+    <text x="52" y="192" font-size="16">Queue rolls back; undo restores F2 in memory. No compensating Mongo write.</text>
+    <rect x="35" y="237" width="930" height="170" rx="12" fill="#16342f"/>
+    <text x="52" y="266" font-size="19" font-weight="bold" fill="#8cf1c2">After</text>
+    <text x="52" y="299" font-size="16">Snapshot F1 first → publish F2 → Mongo loses ACK → schedule F1 compensation</text>
+    <text x="52" y="332" font-size="16">Exact compensation ACK → restore original queue, files and memory</text>
+    <text x="52" y="365" font-size="16">Unconfirmed compensation → restore local state; pause acquisition and report uncertainty</text>
+    <text x="52" y="389" font-size="13" fill="#b1c6c4">A failed recovery is not a successful distributed rollback. No crash-atomic guarantee is claimed.</text>
+  </g>
+</svg>

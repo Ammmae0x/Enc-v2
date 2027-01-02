@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="425" viewBox="0 0 960 425" role="img" aria-labelledby="title desc">
+<title id="title">Parallel ranges must echo the selected representation validator</title>
+<desc id="desc">Controlled HTTP fixture: a range probe identifies the representation, then two slices return status 206 and exact range lengths, but one contains changed bytes and validators are missing or changed. Before the mixed 8236-byte file was accepted; new gate rejects all three unsafe scenarios and cleans the partial file. Three controls still pass.</desc>
+<rect width="960" height="425" rx="20" fill="#102034"/>
+<g font-family="system-ui,sans-serif" fill="#f5f8fc">
+<text x="30" y="48" font-size="25" font-weight="700">HTTP 206 does not prove representation identity</text>
+<text x="30" y="78" font-size="16" fill="#b2c4da">Local HTTP fixture: 8,236 bytes total · two 4,118-byte slices</text>
+<text x="30" y="123" font-size="15" fill="#b2c4da">Expected file</text>
+<rect x="225" y="104" width="344" height="31" rx="5" fill="#276e9a"/>
+<rect x="569" y="104" width="344" height="31" rx="5" fill="#276e9a"/>
+<text x="397" y="125" font-size="15" text-anchor="middle">Representation A</text><text x="741" y="125" font-size="15" text-anchor="middle">Representation A</text>
+<text x="30" y="180" font-size="15" fill="#b2c4da">Old assembly</text>
+<rect x="225" y="161" width="344" height="31" rx="5" fill="#276e9a"/>
+<rect x="569" y="161" width="344" height="31" rx="5" fill="#b75448"/>
+<text x="397" y="182" font-size="15" text-anchor="middle">4,118 bytes A</text><text x="741" y="182" font-size="15" text-anchor="middle">4,118 changed bytes B</text>
+<text x="225" y="218" font-size="15" fill="#ffb8ae">All three invalid cases returned success and wrote a mixed file.</text>
+<rect x="30" y="252" width="430" height="100" rx="8" fill="#603b35"/>
+<rect x="490" y="252" width="438" height="100" rx="8" fill="#23574a"/>
+<text x="49" y="280" font-size="18" font-weight="700">Before · 0/3 rejected</text>
+<text x="49" y="306" font-size="15">Missing strong ETag / Last-Modified;</text>
+<text x="49" y="328" font-size="15">weak ETag hid changed Last-Modified.</text>
+<text x="509" y="280" font-size="18" font-weight="700">After · 3/3 rejected</text>
+<text x="509" y="306" font-size="15">Require chosen validator on each slice.</text>
+<text x="509" y="328" font-size="15">Discard partial file; one plain GET fallback.</text>
+<text x="30" y="388" font-size="15" fill="#b2c4da">Matching strong/weak+date validators and the existing unversioned control all still pass.</text>
+</g></svg>

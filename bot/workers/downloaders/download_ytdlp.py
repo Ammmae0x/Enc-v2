@@ -227,6 +227,9 @@ class YtDlp:
             err_cat = getattr(err, "error_category", None)
             if isinstance(err_cat, str) and err_cat.strip():
                 meta["error_category"] = err_cat.strip().lower()[:48]
+            err_ev = getattr(err, "evidence_code", None)
+            if isinstance(err_ev, str) and err_ev.strip():
+                meta["evidence_code"] = err_ev.strip().lower()[:48]
             raw_status = getattr(err, "http_status", None)
             if type(raw_status) is not int:
                 raw_status = getattr(err, "status", None)

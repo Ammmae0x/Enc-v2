@@ -718,8 +718,16 @@ async def acquire(ctx: tc.TranscodeJob):
             if not downloaded or ctx.download.is_cancelled:
                 if not ctx.download.is_cancelled:
                     reason = getattr(ctx.download, "download_error", None) or "Download failed or empty file"
+                    dl_meta = getattr(ctx.download, "download_error_meta", None)
+                    fail_meta_kw = {}
+                    if isinstance(dl_meta, dict):
+                        for key in ("error_category", "evidence_code", "http_status", "extractor", "ytdlp_version"):
+                            val = dl_meta.get(key)
+                            if val not in (None, ""):
+                                fail_meta_kw[key] = val
+                    from bot.utils.host_circuit_breaker import anomaly_brake
                     from bot.utils.host_telemetry import normalize_host
-                    from .transcode_retry import download_retry_scope
+                    from .transcode_retry import download_retry_scope, recovery_category
 
                     dc_id = (tc._bot.queue_meta.get(ctx.queue_id) or {}).get("dc_id")
                     source = str(tc.einfo.uri or "")
@@ -729,19 +737,53 @@ async def acquire(ctx: tc.TranscodeJob):
                         dc_id,
                         host,
                         queue_meta=(tc._bot.queue_meta.get(ctx.queue_id) or _job_meta),
+                        error_category=fail_meta_kw.get("error_category"),
+                        http_status=fail_meta_kw.get("http_status"),
+                        evidence_code=fail_meta_kw.get("evidence_code"),
                     )
+                    is_auth_job = bool(
+                        _auth_req or getattr(ctx.download, "authorized_source_used", False)
+                    )
+                    if not cooldown_only and not is_auth_job and host and host != "unknown":
+                        rec_cat_now = recovery_category(
+                            reason,
+                            "DOWNLOAD",
+                            error_category=fail_meta_kw.get("error_category"),
+                            http_status=fail_meta_kw.get("http_status"),
+                            evidence_code=fail_meta_kw.get("evidence_code"),
+                        )
+                        brake_cat = str(fail_meta_kw.get("error_category") or rec_cat_now or "failed").strip().lower()
+                        confirmed_perm = (
+                            rec_cat_now == "permanent_source_gone"
+                            and brake_cat == "expired_or_404"
+                        )
+                        brake_action = anomaly_brake.record_failure(
+                            host,
+                            brake_cat,
+                            confirmed_permanent=confirmed_perm,
+                        )
+                        if brake_action.get("host_deferred"):
+                            tc.LOGS.warning(
+                                "[anomaly_brake] deferring host=%s category=%s streak=%d cooldown_s=%.0f",
+                                host,
+                                brake_cat,
+                                brake_action.get("host_streak", 0),
+                                float(brake_action.get("cooldown_s") or 0.0),
+                            )
+                        if brake_action.get("pause_global"):
+                            if not tc.entime.ind_pause:
+                                tc.entime.pause_indefinitely()
+                            tc.LOGS.warning(
+                                "[anomaly_brake] multi-host same-category failure burst category=%s streak=%d; "
+                                "new acquisition paused (active encodes, queue, and failure records preserved).",
+                                brake_cat,
+                                brake_action.get("global_streak", 0),
+                            )
                     if scope is not None:
                         retry_kwargs = {"cooldown_only": True} if cooldown_only else {}
                         if await tc.schedule_retry(ctx.queue_id, reason, scope=scope, **retry_kwargs):
                             ctx.keep_job_map = True
                             return
-                    dl_meta = getattr(ctx.download, "download_error_meta", None)
-                    fail_meta_kw = {}
-                    if isinstance(dl_meta, dict):
-                        for key in ("error_category", "http_status", "extractor", "ytdlp_version"):
-                            val = dl_meta.get(key)
-                            if val not in (None, ""):
-                                fail_meta_kw[key] = val
                     await tc.record_failure(
                         ctx.queue_id,
                         ctx.name,
@@ -755,6 +797,16 @@ async def acquire(ctx: tc.TranscodeJob):
                 await tc.retire_job(ctx)
                 await tc.asyncio.sleep(2)
                 return
+            source_ok = str(tc.einfo.uri or "")
+            if (
+                source_ok.startswith(("http://", "https://"))
+                and not _auth_req
+                and not getattr(ctx.download, "authorized_source_used", False)
+            ):
+                from bot.utils.host_circuit_breaker import anomaly_brake
+                from bot.utils.host_telemetry import normalize_host
+
+                anomaly_brake.record_success(normalize_host(source_ok))
             ctx.dl = ctx.download.path
             await _hydrate_job_name_if_provisional(ctx)
             ctx.download_ready = True

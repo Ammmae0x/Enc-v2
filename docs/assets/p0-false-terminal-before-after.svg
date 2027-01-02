@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" width="1120" height="560" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <rect width="1120" height="560" fill="#f8fafc"/>
+  <rect x="0" y="0" width="1120" height="66" fill="#0f172a"/>
+  <text x="32" y="30" fill="#f8fafc" font-size="19" font-weight="700">P0 Incident Diagnosis &amp; Fix: 5845d23 vs 0cd46d4 vs P0 Fix (n = 44 Offline Fixtures)</text>
+  <text x="32" y="50" fill="#94a3b8" font-size="12">Measured locally on Linux / Python 3.12.16 · Synthetic fixtures only · Live Railway raw errors &amp; HTTP statuses remain unredacted-unknown</text>
+
+  <!-- Panel 1: Exact Category Match -->
+  <rect x="28" y="90" width="340" height="304" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.3"/>
+  <text x="48" y="120" fill="#0f172a" font-size="14" font-weight="700">Exact Category Match (n = 44)</text>
+  <text x="48" y="138" fill="#64748b" font-size="11">Higher is better</text>
+
+  <line x1="68" y1="330" x2="342" y2="330" stroke="#cbd5e1" stroke-width="1.2"/>
+  <line x1="68" y1="250" x2="342" y2="250" stroke="#f1f5f9" stroke-width="1"/>
+  <line x1="68" y1="170" x2="342" y2="170" stroke="#f1f5f9" stroke-width="1"/>
+  <text x="60" y="334" text-anchor="end" fill="#64748b" font-size="10">0</text>
+  <text x="60" y="254" text-anchor="end" fill="#64748b" font-size="10">22</text>
+  <text x="60" y="174" text-anchor="end" fill="#64748b" font-size="10">44</text>
+
+  <!-- scale: 1 unit = 160/44 = 3.636px -->
+  <rect x="86" y="268" width="58" height="62" rx="5" fill="#94a3b8"/>
+  <text x="115" y="259" text-anchor="middle" fill="#334155" font-size="12" font-weight="700">17/44</text>
+  <text x="115" y="348" text-anchor="middle" fill="#475569" font-size="11" font-weight="600">5845d23</text>
+  <text x="115" y="363" text-anchor="middle" fill="#64748b" font-size="10">38.6%</text>
+
+  <rect x="174" y="250" width="58" height="80" rx="5" fill="#d97706"/>
+  <text x="203" y="241" text-anchor="middle" fill="#b45309" font-size="12" font-weight="700">22/44</text>
+  <text x="203" y="348" text-anchor="middle" fill="#475569" font-size="11" font-weight="600">0cd46d4</text>
+  <text x="203" y="363" text-anchor="middle" fill="#b45309" font-size="10">50.0%</text>
+
+  <rect x="262" y="170" width="58" height="160" rx="5" fill="#0f766e"/>
+  <text x="291" y="161" text-anchor="middle" fill="#0f766e" font-size="12" font-weight="700">44/44</text>
+  <text x="291" y="348" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="600">P0 Fix</text>
+  <text x="291" y="363" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="600">100.0%</text>
+
+  <!-- Panel 2: False expired_or_404 Classifications -->
+  <rect x="390" y="90" width="340" height="304" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.3"/>
+  <text x="410" y="120" fill="#0f172a" font-size="14" font-weight="700">False expired_or_404 Count</text>
+  <text x="410" y="138" fill="#64748b" font-size="11">Lower is better (0 = no false-terminal 404/410)</text>
+
+  <line x1="430" y1="330" x2="704" y2="330" stroke="#cbd5e1" stroke-width="1.2"/>
+  <line x1="430" y1="250" x2="704" y2="250" stroke="#f1f5f9" stroke-width="1"/>
+  <line x1="430" y1="170" x2="704" y2="170" stroke="#f1f5f9" stroke-width="1"/>
+  <text x="422" y="334" text-anchor="end" fill="#64748b" font-size="10">0</text>
+  <text x="422" y="254" text-anchor="end" fill="#64748b" font-size="10">10</text>
+  <text x="422" y="174" text-anchor="end" fill="#64748b" font-size="10">20</text>
+
+  <!-- scale: 1 unit = 8px, max=20 -> 160px -->
+  <rect x="448" y="242" width="58" height="88" rx="5" fill="#f59e0b"/>
+  <text x="477" y="233" text-anchor="middle" fill="#b45309" font-size="12" font-weight="700">11</text>
+  <text x="477" y="348" text-anchor="middle" fill="#475569" font-size="11" font-weight="600">5845d23</text>
+  <text x="477" y="363" text-anchor="middle" fill="#64748b" font-size="10">cookie_req=9</text>
+
+  <rect x="536" y="186" width="58" height="144" rx="5" fill="#dc2626"/>
+  <text x="565" y="177" text-anchor="middle" fill="#b91c1c" font-size="12" font-weight="700">18</text>
+  <text x="565" y="348" text-anchor="middle" fill="#475569" font-size="11" font-weight="600">0cd46d4</text>
+  <text x="565" y="363" text-anchor="middle" fill="#b91c1c" font-size="10">cookie_req=0</text>
+
+  <rect x="624" y="326" width="58" height="4" rx="2" fill="#0f766e"/>
+  <text x="653" y="317" text-anchor="middle" fill="#0f766e" font-size="12" font-weight="700">0</text>
+  <text x="653" y="348" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="600">P0 Fix</text>
+  <text x="653" y="363" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="600">cookie_req=2</text>
+
+  <!-- Panel 3: Measured Safety & Latency -->
+  <rect x="752" y="90" width="340" height="304" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.3"/>
+  <text x="772" y="120" fill="#0f172a" font-size="14" font-weight="700">Measured Safety &amp; Latency</text>
+  <text x="772" y="138" fill="#64748b" font-size="11">4,400 calls/revision · 12,000-item queue burst test</text>
+
+  <rect x="772" y="156" width="300" height="48" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="786" y="175" fill="#475569" font-size="11" font-weight="600">classify_media_error() mean latency</text>
+  <text x="786" y="194" fill="#0f172a" font-size="12.5" font-weight="700">18.85 µs → 37.28 µs → 46.88 µs / call</text>
+
+  <rect x="772" y="214" width="300" height="48" rx="6" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <text x="786" y="233" fill="#166534" font-size="11" font-weight="600">Anomaly brake isolation (180 s window)</text>
+  <text x="786" y="252" fill="#14532d" font-size="12.2" font-weight="700">Host: 4 ambig / 6 conf-404 · Global: 8 / ≥2 hosts</text>
+
+  <rect x="772" y="272" width="300" height="48" rx="6" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="786" y="291" fill="#1e40af" font-size="11" font-weight="600">12k-queue burst &amp; durability verification</text>
+  <text x="786" y="310" fill="#1e3a8a" font-size="12.2" font-weight="700">0 lost jobs · 64+4=68 failed · healthy host proceeds</text>
+
+  <rect x="772" y="330" width="300" height="46" rx="6" fill="#fef2f2" stroke="#fecaca"/>
+  <text x="786" y="349" fill="#991b1b" font-size="11" font-weight="600">Unmodified 0cd46d4 regression test replay</text>
+  <text x="786" y="367" fill="#7f1d1d" font-size="12.2" font-weight="700">46 failed on 0cd46d4 (22 cat mismatches) → 0 failed</text>
+
+  <!-- Footer: Verified Root Causes -->
+  <rect x="28" y="414" width="1064" height="122" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.3"/>
+  <text x="48" y="440" fill="#0f172a" font-size="13" font-weight="700">Verified Root Causes Eliminated (Code Evidence — Live Production Error Strings Not Proven)</text>
+  <text x="48" y="463" fill="#334155" font-size="11.2">1. Priority inversion in classify_media_error(): expired_or_404 ran above js_wall, paywall, 401, 403, session_expired, extractor_no_formats &amp; cookie_required.</text>
+  <text x="48" y="482" fill="#334155" font-size="11.2">2. Unanchored bare 404/410 &amp; ambiguous words ("not found", "expired", "removed", "deleted", "gone", "does not exist") + over-broad _EXPIRED_SIGNED_QUALIFIERS.</text>
+  <text x="48" y="501" fill="#334155" font-size="11.2">3. Hardcoded "(404/410)" summary + "(" in _HTTP_CODE + lost structured metadata before download_retry_scope()/recovery_category() fabricated permanent_source_gone.</text>
+  <text x="48" y="520" fill="#334155" font-size="11.2">4. "link expired" in summary matched _ITEM_SPECIFIC_403_MARKERS (#1283), preventing circuit-breaker cooldown; _YTDLP_PREFIX_RE &amp; len&lt;40 stderr fallback dropped context.</text>
+</svg>

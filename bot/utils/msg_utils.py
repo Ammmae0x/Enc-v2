@@ -1648,7 +1648,14 @@ async def report_failed_download(download, msg, file, user=None):
     else:
         from bot.workers.auto.transcode_retry import failure_playbook
 
-        guide = failure_playbook({"reason": download.download_error, "err_type": "DOWNLOAD"})
+        dl_meta = getattr(download, "download_error_meta", None)
+        pb_record = {"reason": download.download_error, "err_type": "DOWNLOAD"}
+        if isinstance(dl_meta, dict):
+            for key in ("error_category", "http_status", "evidence_code"):
+                val = dl_meta.get(key)
+                if val not in (None, ""):
+                    pb_record[key] = val
+        guide = failure_playbook(pb_record)
         reply += f"failed.\n`{guide['recovery_category']}` · {guide['recovery_action']}"
     reply += "!"
     if not download.is_cancelled and user and _bot.report_failed_dl:

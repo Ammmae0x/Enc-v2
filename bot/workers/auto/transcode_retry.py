@@ -139,15 +139,43 @@ RECOVERY_ACTIONS = {
     "disk_pressure": "Reclaim disk space before retrying.",
     "permanent_source_gone": "Replace the missing or corrupt source before replaying.",
     "auth_or_policy": "Check source authorization or intake policy before replaying.",
+    "session_expired": "Renew the authorized session or provide a public link before replaying.",
+    "source_review": "Review source metadata, extractor compatibility, or link validity before replaying.",
 }
-# Require an HTTP status context so byte counts like "(403/1000 bytes)" never trigger auth_or_policy.
+# Require an HTTP status context so byte counts like "(403/1000 bytes)" or "(404/410)" never trigger false status rules.
 _HTTP_CODE = re.compile(
-    r"(?:http(?:/\d(?:\.\d)?)?\s*|status\s*[:=]?\s*|code\s*[:=]?\s*|error\s*[:=]?\s*|\()\s*(401|403|404|410|429|502|503|504)\b(?!\s*/\s*\d+\s*bytes?)"
+    r"\b(?:http(?:/\d(?:\.\d)?)?\s*(?:error\s*)?|status\s*[:=]?\s*|code\s*[:=]?\s*|error\s*[:=]?\s*)"
+    r"(401|403|404|410|429|502|503|504)\b(?!\s*/\s*(?:\d+\s*bytes?|410\b))"
+)
+_CONFIRMED_GONE_EVIDENCE = frozenset(
+    {
+        "http_404",
+        "http_410",
+        "http_404_text",
+        "http_410_text",
+        "http_403_nosuchkey",
+        "http_403_nosuchkey_text",
+    }
 )
 
 
-def recovery_category(reason, err_type=""):
-    """Project actionable categories independently of the legacy /failed taxonomy."""
+def _clean_http_status(value: Any) -> int | None:
+    return value if type(value) is int and 100 <= value <= 599 else None
+
+
+def recovery_category(
+    reason,
+    err_type="",
+    *,
+    error_category: str | None = None,
+    http_status: int | None = None,
+    evidence_code: str | None = None,
+):
+    """Project actionable categories independently of the legacy /failed taxonomy.
+
+    Structured `http_status`, `error_category`, and `evidence_code` take precedence over
+    sanitized text so ambiguous wording or summary strings never fabricate HTTP 404/410.
+    """
     detail = str(reason or "")[:2048].lower()
     # URLs may contain untrusted paths, statuses or credentials. Only inspect
     # the error text around them and never publish it in the playbook.
@@ -155,12 +183,67 @@ def recovery_category(reason, err_type=""):
     status = _HTTP_CODE.search(detail)
     code = status[1] if status else ""
     kind = str(err_type or "").upper()
+    clean_status = _clean_http_status(http_status)
+    explicit_cat = str(error_category or "").strip().lower()
+    explicit_ev = str(evidence_code or "").strip().lower()
     legacy, _ = classify_failure_category(detail, kind)
-    if kind == "DISK_PRESSURE" or any(x in detail for x in (
+    if kind == "DISK_PRESSURE" or explicit_cat == "disk_space" or any(x in detail for x in (
         "no space left", "insufficient disk", "disk full", "disk pressure", "enospc",
         "disk quota", "filesystem quota", "storage quota",
     )):
         return "disk_pressure"
+
+    if kind in ("", "DOWNLOAD"):
+        if explicit_cat == "session_expired":
+            return "session_expired"
+        if explicit_cat == "signed_url_expired":
+            return "source_review"
+        if explicit_cat == "extractor_no_formats":
+            return "source_review"
+        if explicit_cat in (
+            "auth_required",
+            "cookie_required",
+            "forbidden",
+            "js_wall",
+            "geo_blocked",
+            "paywall",
+            "age_verification_required",
+            "drm_protected",
+            "ssrf_blocked",
+        ):
+            return "auth_or_policy"
+        if explicit_cat == "rate_limited":
+            return "cdn_rate_limit"
+        if explicit_cat in ("timeout", "upstream_5xx"):
+            return "transient_network"
+        if explicit_cat == "expired_or_404":
+            if clean_status in (404, 410) or explicit_ev in _CONFIRMED_GONE_EVIDENCE:
+                return "permanent_source_gone"
+            return "source_review"
+        if explicit_cat in (
+            "unsupported",
+            "malformed_url",
+            "live_stream",
+            "height_cap",
+            "cookie_config_error",
+            "tls_error",
+            "non_video",
+            "corrupt_media",
+        ):
+            return "permanent_source_gone"
+        if explicit_cat in ("failed", "unclassified", "source_review"):
+            return "source_review"
+        if clean_status in (404, 410):
+            return "permanent_source_gone"
+        if clean_status == 401:
+            return "auth_or_policy"
+        if clean_status == 403:
+            return "auth_or_policy"
+        if clean_status in (429, 503):
+            return "cdn_rate_limit"
+        if clean_status is not None and 500 <= clean_status <= 599:
+            return "transient_network"
+
     if code in ("401", "403") or any(x in detail for x in (
         "unauthorized", "forbidden", "datacenter ip policy", "intake policy", "access policy", "source policy",
         "blocked by policy", "private address", "ssrf", "blocked host",
@@ -171,12 +254,23 @@ def recovery_category(reason, err_type=""):
         "paywall restriction", "age-verification restriction",
     )):
         return "auth_or_policy"
-    if code in ("404", "410") or kind in ("SOURCE_GONE", "INPUT_INVALID", "DECODER_ERROR") or legacy == "PERMANENT_DOWNLOAD" or (
+    if "signed media url expired" in detail:
+        return "source_review"
+    if "session or auth token expired" in detail or "session expired" in detail:
+        return "session_expired"
+    if "no playable video formats" in detail or "unclassified download failure" in detail:
+        return "source_review"
+    if code in ("404", "410") or kind in ("SOURCE_GONE", "INPUT_INVALID", "DECODER_ERROR") or (
+        legacy == "PERMANENT_DOWNLOAD" and "no playable video formats" not in detail
+    ) or (
         legacy == "CORRUPT_MEDIA" and kind not in ("OUTPUT_INVALID", "BLOAT_GUARD")
     ) or any(x in detail for x in (
-        "file not found", "source missing", "video unavailable", "non-video",
+        "file not found", "source missing", "non-video",
         "did not return a playable", "unsupported url", "malformed or invalid url",
-        "live streams are not supported", "no playable video formats", "local cookie configuration",
+        "live streams are not supported", "local cookie configuration",
+        "object key missing (http 403 nosuchkey)",
+        "source returned http 404", "source returned http 410",
+        "source reported http 404", "source reported http 410",
     )):
         return "permanent_source_gone"
     if code == "429" or any(x in detail for x in (
@@ -201,10 +295,13 @@ def recovery_category(reason, err_type=""):
         )
     ):
         return "transient_network"
+    if kind == "DOWNLOAD":
+        return "source_review"
     return "ffmpeg_stream_compat"
 
 
 _NON_RETRYABLE_RECOVERY = ("permanent_source_gone", "auth_or_policy")
+_REVIEW_RECOVERY = ("source_review", "session_expired")
 _RETRYABLE_DOWNLOAD_RECOVERY = ("transient_network", "cdn_rate_limit", "disk_pressure")
 
 
@@ -251,7 +348,10 @@ def is_login_eligible_for_auth_session(record) -> bool:
 
         return (err_cat not in NON_LOGIN_BLOCK_CATEGORIES - {"expired_or_404"}
                 and is_queue_meta_auth_required(record.get("queue_meta")))
-    classified = classify_media_error(str(record.get("reason") or ""))
+    classified = classify_media_error(
+        str(record.get("reason") or ""),
+        http_status=_clean_http_status(record.get("http_status")),
+    )
     if classified.get("category") in NON_LOGIN_BLOCK_CATEGORIES:
         return False
     if err_cat in NON_LOGIN_BLOCK_CATEGORIES:
@@ -290,7 +390,16 @@ def is_source_access_blocked(record):
             return False
     except (KeyError, IndexError, TypeError, ValueError):
         return False
-    return recovery_category(reason, "DOWNLOAD") == "auth_or_policy"
+    return (
+        recovery_category(
+            reason,
+            "DOWNLOAD",
+            error_category=record.get("error_category"),
+            http_status=record.get("http_status"),
+            evidence_code=record.get("evidence_code"),
+        )
+        == "auth_or_policy"
+    )
 
 
 def failure_playbook(record):
@@ -298,24 +407,38 @@ def failure_playbook(record):
         return {"recovery_category": "auth_or_policy", "recovery_action": RECOVERY_ACTIONS["auth_or_policy"]}
     category = record.get("recovery_category")
     if not isinstance(category, str) or category not in RECOVERY_ACTIONS:
-        category = recovery_category(record.get("reason"), record.get("err_type"))
+        category = recovery_category(
+            record.get("reason"),
+            record.get("err_type"),
+            error_category=record.get("error_category"),
+            http_status=record.get("http_status"),
+            evidence_code=record.get("evidence_code"),
+        )
     if str(record.get("err_type") or "").upper() == "DOWNLOAD":
         # Prior deployments persisted the old classification. Re-evaluate
         # known sanitized reasons without the generic DOWNLOAD fallback;
         # never promote an already-blocked source based on a stale retry flag.
-        observed = recovery_category(record.get("reason"))
+        observed = recovery_category(
+            record.get("reason"),
+            "DOWNLOAD",
+            error_category=record.get("error_category"),
+            http_status=record.get("http_status"),
+            evidence_code=record.get("evidence_code"),
+        )
         if observed in _NON_RETRYABLE_RECOVERY or (
             category not in _NON_RETRYABLE_RECOVERY
-            and observed in _RETRYABLE_DOWNLOAD_RECOVERY
+            and observed in (*_RETRYABLE_DOWNLOAD_RECOVERY, *_REVIEW_RECOVERY)
         ):
-            category = observed
+            if observed != "source_review" or category in ("permanent_source_gone", "ffmpeg_stream_compat"):
+                category = observed
     return {"recovery_category": category, "recovery_action": RECOVERY_ACTIONS[category]}
 
 
 def can_quick_codec_retry(record):
-    """Codec-only retry controls cannot repair blocked, missing, network, rate-limit, or disk failures."""
+    """Codec-only retry controls cannot repair blocked, missing, review, network, rate-limit, or disk failures."""
     return failure_playbook(record)["recovery_category"] not in (
         *_NON_RETRYABLE_RECOVERY,
+        *_REVIEW_RECOVERY,
         *_RETRYABLE_DOWNLOAD_RECOVERY,
     )
 
@@ -331,15 +454,30 @@ def _failed_record_is_transient(record, fallback):
     if str(record.get("err_type") or "").upper() != "DOWNLOAD":
         return bool(fallback)
     category = failure_playbook(record)["recovery_category"]
-    if category in _NON_RETRYABLE_RECOVERY:
+    if category in _NON_RETRYABLE_RECOVERY or category in _REVIEW_RECOVERY:
         return False
     if (category in _RETRYABLE_DOWNLOAD_RECOVERY
-            and recovery_category(record.get("reason")) in _RETRYABLE_DOWNLOAD_RECOVERY):
+            and recovery_category(
+                record.get("reason"),
+                "DOWNLOAD",
+                error_category=record.get("error_category"),
+                http_status=record.get("http_status"),
+                evidence_code=record.get("evidence_code"),
+            ) in _RETRYABLE_DOWNLOAD_RECOVERY):
         return True
     return bool(fallback)
 
 
-def download_retry_scope(reason, dc_id=None, host=None, *, queue_meta=None):
+def download_retry_scope(
+    reason,
+    dc_id=None,
+    host=None,
+    *,
+    queue_meta=None,
+    error_category=None,
+    http_status=None,
+    evidence_code=None,
+):
     """Return the scope for a bounded source retry, or None to park the job."""
     from bot.utils.source_session_manager import AUTH_FAILURE_CODES, is_queue_meta_auth_required
 
@@ -347,7 +485,39 @@ def download_retry_scope(reason, dc_id=None, host=None, *, queue_meta=None):
         return None
     if str(reason or "").strip().lower() in AUTH_FAILURE_CODES:
         return None
-    category = recovery_category(reason)
+    category = recovery_category(
+        reason,
+        "DOWNLOAD",
+        error_category=error_category,
+        http_status=http_status,
+        evidence_code=evidence_code,
+    )
+    if category == "source_review":
+        explicit_cat = str(error_category or "").strip().lower()
+        explicit_ev = str(evidence_code or "").strip().lower()
+        low_reason = str(reason or "").strip().lower()
+        for prefix in ("runtimeerror: ", "valueerror: "):
+            low_reason = low_reason.removeprefix(prefix)
+        if explicit_cat in ("signed_url_expired", "extractor_no_formats"):
+            return None
+        if explicit_ev in ("http_403_signed_url_expired", "http_403_signed_url_expired_text", "signed_url_expired_text", "extractor_no_formats"):
+            return None
+        is_unclassified_download = (
+            explicit_cat in ("failed", "unclassified")
+            or explicit_ev in ("ambiguous_missing_or_expired_text", "unclassified")
+            or low_reason.startswith(
+                (
+                    "unclassified download failure",
+                    "yt-dlp failed to fetch media",
+                    "download failed or empty file",
+                )
+            )
+        )
+        if not is_unclassified_download:
+            return None
+        # Ambiguous unclassified download failure without confirmed HTTP 404/410 gets a single
+        # job-scoped bounded retry (MAX_JOB_RETRIES=2) without polluting host cooldown.
+        return "job"
     if category not in ("transient_network", "cdn_rate_limit", "disk_pressure"):
         return None
     if host and host != "unknown" and category != "disk_pressure":
@@ -381,7 +551,7 @@ def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:
         except Exception:
             ser_meta = None
 
-    return {
+    out = {
         "queue_id": qid_val,
         "queue_id_is_tuple": qid_is_tuple,
         "name": str(item.get("name") or "unknown"),
@@ -394,6 +564,16 @@ def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:
         "job_entry": ser_entry,
         "queue_meta": ser_meta,
     }
+    err_cat = str(item.get("error_category") or "").strip().lower()
+    if err_cat and "://" not in err_cat and "?" not in err_cat:
+        out["error_category"] = err_cat[:48]
+    clean_status = _clean_http_status(item.get("http_status"))
+    if clean_status is not None:
+        out["http_status"] = clean_status
+    ev_code = str(item.get("evidence_code") or "").strip().lower()
+    if ev_code and "://" not in ev_code and "?" not in ev_code:
+        out["evidence_code"] = ev_code[:48]
+    return out
 
 
 def _deserialize_failed_job_record(raw: dict[str, Any]) -> dict[str, Any]:
@@ -421,7 +601,7 @@ def _deserialize_failed_job_record(raw: dict[str, Any]) -> dict[str, Any]:
     else:
         is_trans = bool(raw.get("is_transient"))
 
-    return {
+    out = {
         "queue_id": qid,
         "name": str(raw.get("name") or "unknown"),
         "reason": reason,
@@ -435,6 +615,16 @@ def _deserialize_failed_job_record(raw: dict[str, Any]) -> dict[str, Any]:
         if isinstance(raw.get("queue_meta"), dict)
         else None,
     }
+    err_cat = str(raw.get("error_category") or "").strip().lower()
+    if err_cat and "://" not in err_cat and "?" not in err_cat:
+        out["error_category"] = err_cat[:48]
+    clean_status = _clean_http_status(raw.get("http_status"))
+    if clean_status is not None:
+        out["http_status"] = clean_status
+    ev_code = str(raw.get("evidence_code") or "").strip().lower()
+    if ev_code and "://" not in ev_code and "?" not in ev_code:
+        out["evidence_code"] = ev_code[:48]
+    return out
 
 
 class FailedRecordPersistenceError(RuntimeError):
@@ -747,6 +937,7 @@ def _record_failed_job(
     job_val: Any = None,
     err_type: str = "ERROR",
     error_category: str | None = None,
+    evidence_code: str | None = None,
     http_status: int | None = None,
     extractor: str | None = None,
     ytdlp_version: str | None = None,
@@ -797,13 +988,24 @@ def _record_failed_job(
     from bot.utils.download_errors import canonical_origin_from_record
     from bot.utils.media_registry import classify_media_error
 
+    clean_status = _clean_http_status(http_status)
+    clean_ev = ""
+    if isinstance(evidence_code, str):
+        cand_ev = evidence_code.strip().lower()
+        if cand_ev and "://" not in cand_ev and "?" not in cand_ev and "/" not in cand_ev:
+            clean_ev = cand_ev[:48]
     cat, is_trans = facade.classify_failure_category(
         str(reason or ""), str(err_type or "ERROR")
     )
-    recovery = recovery_category(reason, err_type)
-    if recovery in ("permanent_source_gone", "auth_or_policy"):
+    recovery = recovery_category(
+        reason,
+        err_type,
+        error_category=error_category,
+        http_status=clean_status,
+        evidence_code=clean_ev or None,
+    )
+    if recovery in ("permanent_source_gone", "auth_or_policy", "session_expired"):
         is_trans = False
-    clean_status = http_status if type(http_status) is int and 100 <= http_status <= 599 else None
     clean_ext = ""
     if isinstance(extractor, str):
         cand_ext = extractor.strip().lower()
@@ -813,10 +1015,13 @@ def _record_failed_job(
     ytdlp_ver = str(ytdlp_version or "").strip()[:32]
     if str(err_type or "").upper() == "DOWNLOAD":
         explicit_cat = str(error_category or "").strip().lower()
-        if explicit_cat and explicit_cat != "failed" and "://" not in explicit_cat and "?" not in explicit_cat:
+        if explicit_cat and "://" not in explicit_cat and "?" not in explicit_cat:
             media_cat = explicit_cat[:48]
         else:
-            media_cat = classify_media_error(str(reason or ""), http_status=clean_status)["category"]
+            classified_dl = classify_media_error(str(reason or ""), http_status=clean_status)
+            media_cat = classified_dl["category"]
+            if not clean_ev:
+                clean_ev = str(classified_dl.get("evidence_code") or "").strip().lower()[:48]
         if not ytdlp_ver:
             try:
                 import yt_dlp.version
@@ -839,6 +1044,8 @@ def _record_failed_job(
     }
     if media_cat:
         failure["error_category"] = media_cat
+    if clean_ev:
+        failure["evidence_code"] = clean_ev
     if clean_status is not None:
         failure["http_status"] = clean_status
     if clean_ext:
@@ -1127,17 +1334,23 @@ def get_next_processable_job(
     deadlines = facade.retry_deadlines()
     now = facade.time.time()
 
-    from bot.utils.host_circuit_breaker import breaker
+    from bot.utils.host_circuit_breaker import anomaly_brake, breaker
     from bot.utils.host_telemetry import normalize_host
     from bot.utils.web_subs import missing
 
     host_deadlines = {
         scope[5:]: until for scope, until in deadlines.items() if scope.startswith("host:") and until > now
     }
+    brake_hosts: set[str] = set()
     for circuit in breaker.snapshot():
         if circuit["cooldown_s"]:
             host = circuit["host"]
             host_deadlines[host] = max(host_deadlines.get(host, 0), now + circuit["cooldown_s"])
+    for b_row in anomaly_brake.snapshot():
+        if b_row["cooldown_s"]:
+            host = b_row["host"]
+            brake_hosts.add(host)
+            host_deadlines[host] = max(host_deadlines.get(host, 0), now + b_row["cooldown_s"])
 
     def iter_eligible():
         for q_id, q_val in queue.items():
@@ -1179,6 +1392,7 @@ def get_next_processable_job(
                         primary_reason = breaker.host_reason(primary_host)
                         has_healthy_mirror = (
                             bool(alt_mirrors)
+                            and primary_host not in brake_hosts
                             and primary_reason not in ("401", "403")
                             and any(host_deadlines.get(normalize_host(m), 0) <= now for m in alt_mirrors)
                         )

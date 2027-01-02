@@ -11,7 +11,8 @@ from bot.workers.auto.transcode_retry import download_retry_scope, recovery_cate
     ("This video is unavailable in your region", "geo_blocked", "auth_or_policy", None),
     ("Too many requests", "rate_limited", "cdn_rate_limit", "host:cdn.example"),
     ("No space left on device", "disk_space", "disk_pressure", "job"),
-    ("Link not found", "expired_or_404", "permanent_source_gone", None),
+    ("HTTP Error 404: Link not found", "expired_or_404", "permanent_source_gone", None),
+    ("Link not found", "failed", "source_review", "job"),
     ("Download timed out", "timeout", "transient_network", "host:cdn.example"),
 ])
 def test_canonical_media_summary_keeps_actionable_recovery(raw, expected_media, expected_recovery, scope):

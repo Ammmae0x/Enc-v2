@@ -592,7 +592,9 @@ def create_app(token=""):
         # Return the canonical static classification, never historical raw error text.
         from bot.utils.media_registry import classify_media_error
 
-        classified = classify_media_error(str(record.get("reason") or ""))
+        raw_status = record.get("http_status")
+        clean_status = raw_status if type(raw_status) is int and 100 <= raw_status <= 599 else None
+        classified = classify_media_error(str(record.get("reason") or ""), http_status=clean_status)
         if classified.get("category") == "failed":
             return "Source authorization required"
         return classified.get("summary") or "Source authorization required"

@@ -79,6 +79,7 @@ class FFmpegProgressState:
         '_size_packet_bytes',
         '_size_packet_seconds',
         '_size_packet_source',
+        '_speed_packet_seen',
         'bitrate',
         'fps',
         'frame',
@@ -113,6 +114,7 @@ class FFmpegProgressState:
         self._media_clock_source: str | None = None
         self._clock_packet_started = False
         self._size_packet_source: str | None = None
+        self._speed_packet_seen = False
         self._size_packet_bytes: int | None = None
         self._size_packet_seconds: float | None = None
         self._size_baseline: tuple[int, float] | None = None
@@ -182,6 +184,8 @@ class FFmpegProgressState:
             self._size_packet_bytes = self._size_packet_seconds = None
             self._size_baseline = self._size_anchor = None
             self.total_size = None
+            self._speed_packet_seen = False
+            self.speed_str = self.speed_factor = None
 
         if source == "stdout":
             self.source = "stdout"
@@ -232,6 +236,7 @@ class FFmpegProgressState:
                 self._accept_clock_source(source)
                 self.out_time = val
         elif key == "speed":
+            self._speed_packet_seen = True
             self.speed_str = "N/A"
             self.speed_factor = None
             clean_spd = val.rstrip("xX").strip()
@@ -248,6 +253,11 @@ class FFmpegProgressState:
             self.progress = val
             if val in ("continue", "end"):
                 self._finish_size_packet()
+                # Missing speed is not a fresh measurement. A complete
+                # report must not reuse speed from an older report/source.
+                if not self._speed_packet_seen:
+                    self.speed_str = self.speed_factor = None
+                self._speed_packet_seen = False
                 self._clock_packet_started = False
 
         if valid_clock:

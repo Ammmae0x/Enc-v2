@@ -268,7 +268,10 @@ class DirectHTTP:
                                 r_lm = str(r_hdrs.get("Last-Modified") or "").strip()
                                 validator_mismatch = (
                                     (strong_validator and r_etag != validator)
-                                    or (not strong_validator and validator and r_lm and r_lm != validator)
+                                    # A 206 status alone cannot prove the server
+                                    # honored If-Range. Require the selected date
+                                    # on every slice, including when it is absent.
+                                    or (not strong_validator and validator and r_lm != validator)
                                 )
                                 if (
                                     str(r_hdrs.get("Content-Encoding") or "identity").lower() != "identity"

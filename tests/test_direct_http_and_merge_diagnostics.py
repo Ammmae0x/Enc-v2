@@ -233,3 +233,69 @@ async def test_ytdlp_utils_verify_empty_error_carries_structured_attrs(tmp_path,
     assert getattr(exc_info.value, "stage", "") == "verify"
     assert getattr(exc_info.value, "phase", "") == "size_check"
     assert getattr(exc_info.value, "extractor", "") == "html5"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["missing_lm", "weak_missing_lm", "lm_ok", "strong_missing", "unversioned"])
+async def test_direct_parallel_ranges_preserve_selected_validator(tmp_path, monkeypatch, case):
+    import aiohttp
+    from aiohttp import web
+    import re
+
+    dl = _setup_direct(monkeypatch, tmp_path)
+    total = 8 << 20
+    original = b"\x00\x00\x00\x18ftypisom" + b"A" * (total - 12)
+    changed = original[:12] + b"B" * (total - 12)
+    date = "Mon, 01 Jan 2024 00:00:00 GMT"
+    initial = {
+        "missing_lm": {"Last-Modified": date},
+        "weak_missing_lm": {"ETag": 'W/"a"', "Last-Modified": date},
+        "lm_ok": {"Last-Modified": date},
+        "strong_missing": {"ETag": '"a"'},
+        "unversioned": {},
+    }[case]
+    versioned = case != "unversioned"
+    missing = case in ("missing_lm", "weak_missing_lm", "strong_missing")
+    ranges = []
+    full_requests = 0
+
+    async def respond(request):
+        nonlocal full_requests
+        value = request.headers.get("Range")
+        if not value:
+            full_requests += 1
+            return web.Response(body=original, headers={
+                "Content-Type": "video/mp4", "Accept-Ranges": "bytes", **initial,
+            })
+        m = re.fullmatch(r"bytes=(\d+)-(\d+)", value)
+        assert m
+        s, e = map(int, m.groups())
+        ranges.append((s, e, request.headers.get("If-Range")))
+        headers = {} if missing else initial
+        payload = changed if missing and s > 0 else original
+        return web.Response(status=206, body=payload[s:e + 1], headers={
+            "Content-Type": "video/mp4", "Content-Range": f"bytes {s}-{e}/{total}", **headers,
+        })
+
+    app = web.Application()
+    app.router.add_get("/v.mp4", respond)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    url = f"http://127.0.0.1:{port}/v.mp4"
+    try:
+        async with aiohttp.ClientSession() as session:
+            monkeypatch.setattr(http_pool, "get_http_session", AsyncMock(return_value=session))
+            result = await DirectHTTP._fetch_http(dl, url, "v.mp4", None)
+            assert result.is_complete
+        assert ranges
+        assert all(bool(row[2]) == versioned for row in ranges)
+        output = Path(result.files[0].path)
+        assert output.stat().st_size == total
+        assert output.read_bytes() == original
+        assert full_requests == (2 if missing else 1)
+        assert not Path(str(output) + ".part").exists()
+    finally:
+        await runner.cleanup()

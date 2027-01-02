@@ -107,6 +107,19 @@ def visual_track_seek_window(meta: dict[str, Any]) -> tuple[float, float]:
         length = min(length, max(0.0, container - start))
     return start, length
 
+def matroska_nonzero_timestamp_origin(meta: dict, track: dict) -> bool:
+    """Matroska tags can describe absolute packet ends, not picture lengths."""
+    fmt = meta.get("format") or {}
+    if "matroska" not in str(fmt.get("format_name", "")):
+        return False
+    try:
+        origin = float(fmt["start_time"])
+        first = float(track["start_time"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+    return math.isfinite(origin) and math.isfinite(first) and first != 0.0
+
+
 def measured_picture_span(meta: dict, track: dict) -> tuple[float, float]:
     """Return the seek offset and measured length, or zero length if unprobed."""
     fmt = meta.get("format") or {}
@@ -115,7 +128,7 @@ def measured_picture_span(meta: dict, track: dict) -> tuple[float, float]:
     except (KeyError, TypeError, ValueError, OverflowError):
         start = 0.0
     duration = _parse_duration_any(track.get("duration")) or _parse_duration_any(track.get("picture_duration"))
-    if not duration and not start:
+    if not duration and not start and not matroska_nonzero_timestamp_origin(meta, track):
         duration = _tagged_duration(track.get("tags"))
     return start, duration
 

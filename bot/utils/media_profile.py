@@ -562,9 +562,9 @@ async def _probe_media_uncached(
 
 
 async def _probe_delayed_matroska_pictures(profile, path):
-    """Bound packet reads around delayed tracks without decoding the video."""
+    """Bound packet reads around delayed/nonzero-origin tracks without decoding."""
     from bot.utils.media_sampling import run
-    from bot.utils.media_timing import measured_picture_span
+    from bot.utils.media_timing import matroska_nonzero_timestamp_origin, measured_picture_span
 
     async def packets(index, interval):
         try:
@@ -580,7 +580,9 @@ async def _probe_delayed_matroska_pictures(profile, path):
 
     for track in profile["video_streams"][:8]:
         start, length = measured_picture_span(profile, track)
-        if not start or length or type(track.get("index")) is not int:
+        if length or type(track.get("index")) is not int:
+            continue
+        if not start and not matroska_nonzero_timestamp_origin(profile, track):
             continue
         origin = float(profile["format"]["start_time"])
         first_pts = origin + start

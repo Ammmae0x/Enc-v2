@@ -284,24 +284,49 @@ class FFmpegProgressState:
         return 0.0
 
 
+_MAX_PROGRESS_LINE = 16384
+
+
+def _bounded_progress_lines(
+    parts: list[str], buffer: str, discarding: bool,
+) -> tuple[list[str], str, bool]:
+    """Frame complete records without treating an oversized line's tail as a record."""
+    if len(parts) == 1 and discarding:
+        return [], "", True
+    if discarding:
+        # The first delimiter terminates the rejected record, not a new one.
+        parts.pop(0)
+    else:
+        parts[0] = buffer + parts[0]
+    tail = parts.pop()
+    too_long = len(tail) > _MAX_PROGRESS_LINE
+    return (
+        [line for line in parts if len(line) <= _MAX_PROGRESS_LINE],
+        "" if too_long else tail,
+        too_long,
+    )
+
+
 class FFmpegProgressParser:
     """Streaming parser for FFmpeg -progress pipe:1 key=value stream."""
 
     __slots__ = (
         '_buffer',
+        '_discarding',
     )
 
     def __init__(self):
+        self._discarding = False
         self._buffer = ""
 
     def feed_chunk(self, chunk: bytes, state: FFmpegProgressState) -> list[tuple[str, str]]:
         if not chunk:
             return []
         text = chunk.decode("utf-8", errors="replace")
-        self._buffer += text
         parsed = []
-        lines = self._buffer.split("\n")
-        self._buffer = lines.pop()[-16384:]
+        lines, self._buffer, self._discarding = _bounded_progress_lines(
+            text.split("\n"), self._buffer, self._discarding,
+        )
         for line in lines:
             line = line.strip()
             if not line or "=" not in line:
@@ -314,8 +339,9 @@ class FFmpegProgressParser:
         return parsed
 
     def flush(self, state: FFmpegProgressState) -> list[tuple[str, str]]:
-        line = self._buffer.strip()
+        line = "" if self._discarding else self._buffer.strip()
         self._buffer = ""
+        self._discarding = False
         parsed = []
         if line and "=" in line:
             k, v = line.split("=", 1)
@@ -326,7 +352,7 @@ class FFmpegProgressParser:
         return parsed
 
 
-_FRAME_RE = re.compile(r"frame=\s*(\d+)")
+_FRAME_RE = re.compile(r"^\s*(?:\[info\]\s*)?frame=\s*(\d+)(?=\s|$)")
 _FPS_RE = re.compile(r"fps=\s*([\d\.]+)")
 _TIME_RE = re.compile(r"\btime=\s*(\S+)")
 _SPEED_RE = re.compile(r"speed=\s*([^\s]+)")
@@ -343,23 +369,27 @@ class StderrProgressParser:
 
     __slots__ = (
         '_buffer',
+        '_discarding',
     )
 
     def __init__(self):
+        self._discarding = False
         self._buffer = ""
 
     def feed_chunk(self, chunk: bytes, state: FFmpegProgressState) -> bool:
         if not chunk:
             return False
         text = chunk.decode("utf-8", errors="replace")
-        self._buffer += text
-        lines = re.split(r"[\r\n]+", self._buffer)
-        self._buffer = lines[-1][-16384:]
+        lines, self._buffer, self._discarding = _bounded_progress_lines(
+            re.split(r"[\r\n]+", text), self._buffer, self._discarding,
+        )
 
         updated = False
-        for line in lines[:-1]:
-            if "frame=" in line and "time=" in line:
-                m_frame = _FRAME_RE.search(line)
+        for line in lines:
+            # Metadata and diagnostics can contain progress-shaped tokens;
+            # only a bona fide stats line begins with the frame counter.
+            m_frame = _FRAME_RE.match(line)
+            if m_frame and "time=" in line:
                 m_fps = _FPS_RE.search(line)
                 m_time = _TIME_RE.search(line)
                 m_speed = _SPEED_RE.search(line)
@@ -367,8 +397,7 @@ class StderrProgressParser:
                 m_size = _SIZE_RE.search(line)
                 state.update("total_size", str(int(m_size.group(1)) * 1024) if m_size else "N/A", source="stderr")
 
-                if m_frame:
-                    state.update("frame", m_frame.group(1), source="stderr")
+                state.update("frame", m_frame.group(1), source="stderr")
                 if m_fps:
                     state.update("fps", m_fps.group(1), source="stderr")
                 if m_time:

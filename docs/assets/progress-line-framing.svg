@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="420" viewBox="0 0 1000 420" role="img" aria-labelledby="title desc">
+ <title id="title">Progress evidence from FFmpeg stderr: metadata versus stats</title>
+ <desc id="desc">Local FFmpeg 7.1.6 color clip with a progress-shaped title caused false progress of 99 seconds and 99 times speed before the fix; after the fix metadata is ignored. Genuine report progresses to two seconds at one times speed. No production measurements.</desc>
+ <rect width="1000" height="420" rx="17" fill="#0f172a"/>
+ <g font-family="system-ui,sans-serif" fill="#e2e8f0">
+  <text x="32" y="45" font-size="26" font-weight="700">Only genuine encoder stats advance progress</text>
+  <text x="32" y="75" font-size="15" fill="#94a3b8">Controlled local reproduction • FFmpeg 7.1.6 • generated 1-second color video</text>
+  <rect x="32" y="98" width="936" height="64" rx="9" fill="#1e293b"/>
+  <text x="50" y="122" font-size="14" fill="#fbbf24">Actual FFmpeg metadata line (excerpt)</text>
+  <text x="50" y="145" font-family="monospace" font-size="16">title : frame=999 fps=999 size=99999kB time=00:01:39.00 speed=99x</text>
+  <rect x="32" y="180" width="455" height="125" rx="12" fill="#351e2d" stroke="#fb7185"/>
+  <text x="52" y="211" font-size="20" font-weight="700" fill="#fda4af">BEFORE · false stats</text>
+  <text x="52" y="248" font-size="30" font-weight="700">99 s / 99×</text>
+  <text x="52" y="278" font-size="15">Metadata parsed as progress.</text>
+  <rect x="513" y="180" width="455" height="125" rx="12" fill="#12342d" stroke="#34d399"/>
+  <text x="533" y="211" font-size="20" font-weight="700" fill="#6ee7b7">AFTER · metadata ignored</text>
+  <text x="533" y="248" font-size="30" font-weight="700">0 s / unknown</text>
+  <text x="533" y="278" font-size="15">Next real stats record: 2 s / 1×.</text>
+  <rect x="32" y="325" width="936" height="62" rx="9" fill="#1e293b"/>
+  <text x="50" y="350" font-size="17" font-weight="600">Bounded framing: discard oversized lines until the next delimiter.</text>
+  <text x="50" y="372" font-size="15" fill="#94a3b8">13 regression cases: 2/13 → 13/13. Buffer limit 16,384 characters. No live occurrence asserted.</text>
+ </g>
+</svg>

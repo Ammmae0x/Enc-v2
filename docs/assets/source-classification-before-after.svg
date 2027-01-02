@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" width="1120" height="520" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <rect width="1120" height="520" fill="#f8fafc"/>
+  <rect x="0" y="0" width="1120" height="62" fill="#0f172a"/>
+  <text x="32" y="30" fill="#f8fafc" font-size="19" font-weight="700">Offline Root-Cause Benchmark: Before (origin/main) vs After (PR #1279 &amp; PR #1280)</text>
+  <text x="32" y="49" fill="#94a3b8" font-size="12">Measured locally on Linux / Python 3.12.16 (python3 -I) · Synthetic fixtures only · Live Railway deployment unverified</text>
+
+  <!-- Panel 1: Exact Classification Match -->
+  <rect x="28" y="88" width="335" height="296" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.3"/>
+  <text x="48" y="118" fill="#0f172a" font-size="14" font-weight="700">Diagnostic Exact Match (n = 19 cases)</text>
+  <text x="48" y="136" fill="#64748b" font-size="11">Higher is better</text>
+
+  <!-- Gridlines -->
+  <line x1="68" y1="322" x2="335" y2="322" stroke="#cbd5e1" stroke-width="1.2"/>
+  <line x1="68" y1="242" x2="335" y2="242" stroke="#f1f5f9" stroke-width="1"/>
+  <line x1="68" y1="162" x2="335" y2="162" stroke="#f1f5f9" stroke-width="1"/>
+  <text x="60" y="326" text-anchor="end" fill="#64748b" font-size="10">0</text>
+  <text x="60" y="246" text-anchor="end" fill="#64748b" font-size="10">10</text>
+  <text x="60" y="166" text-anchor="end" fill="#64748b" font-size="10">20</text>
+
+  <!-- Bars (scale: 1 unit = 8px, max=20 -> 160px) -->
+  <rect x="108" y="282" width="70" height="40" rx="5" fill="#94a3b8"/>
+  <text x="143" y="272" text-anchor="middle" fill="#334155" font-size="13" font-weight="700">5 / 19</text>
+  <text x="143" y="340" text-anchor="middle" fill="#475569" font-size="11" font-weight="600">Before</text>
+  <text x="143" y="355" text-anchor="middle" fill="#64748b" font-size="10">26.3%</text>
+
+  <rect x="224" y="170" width="70" height="152" rx="5" fill="#0f766e"/>
+  <text x="259" y="160" text-anchor="middle" fill="#0f766e" font-size="13" font-weight="700">19 / 19</text>
+  <text x="259" y="340" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="600">After (PR #1279)</text>
+  <text x="259" y="355" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="600">100.0%</text>
+
+  <!-- Panel 2: False Login / Cookie Classifications -->
+  <rect x="392" y="88" width="335" height="296" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.3"/>
+  <text x="412" y="118" fill="#0f172a" font-size="14" font-weight="700">False Auth / Cookie Prompts</text>
+  <text x="412" y="136" fill="#64748b" font-size="11">Lower is better (0 = no false hints)</text>
+
+  <line x1="432" y1="322" x2="699" y2="322" stroke="#cbd5e1" stroke-width="1.2"/>
+  <line x1="432" y1="242" x2="699" y2="242" stroke="#f1f5f9" stroke-width="1"/>
+  <line x1="432" y1="162" x2="699" y2="162" stroke="#f1f5f9" stroke-width="1"/>
+  <text x="424" y="326" text-anchor="end" fill="#64748b" font-size="10">0</text>
+  <text x="424" y="246" text-anchor="end" fill="#64748b" font-size="10">4</text>
+  <text x="424" y="166" text-anchor="end" fill="#64748b" font-size="10">8</text>
+
+  <!-- Bars (scale: 1 unit = 20px, max=8 -> 160px) -->
+  <rect x="472" y="202" width="70" height="120" rx="5" fill="#dc2626"/>
+  <text x="507" y="192" text-anchor="middle" fill="#b91c1c" font-size="13" font-weight="700">6 cases</text>
+  <text x="507" y="340" text-anchor="middle" fill="#475569" font-size="11" font-weight="600">Before</text>
+  <text x="507" y="355" text-anchor="middle" fill="#b91c1c" font-size="10">31.6% false auth</text>
+
+  <rect x="588" y="318" width="70" height="4" rx="2" fill="#0f766e"/>
+  <text x="623" y="308" text-anchor="middle" fill="#0f766e" font-size="13" font-weight="700">0 cases</text>
+  <text x="623" y="340" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="600">After (PR #1279)</text>
+  <text x="623" y="355" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="600">0.0% false auth</text>
+
+  <!-- Panel 3: Measured Latency, CPU & RAM Budget -->
+  <rect x="756" y="88" width="336" height="296" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.3"/>
+  <text x="776" y="118" fill="#0f172a" font-size="14" font-weight="700">Measured Latency, CPU &amp; RAM</text>
+  <text x="776" y="136" fill="#64748b" font-size="11">Railway Target: 1,024 MiB RAM / 2 vCPU</text>
+
+  <rect x="776" y="156" width="296" height="48" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="790" y="176" fill="#475569" font-size="11" font-weight="600">classify_media_error() mean latency</text>
+  <text x="790" y="194" fill="#0f172a" font-size="13" font-weight="700">40.75 µs → 45.58 µs  (+4.83 µs / call)</text>
+
+  <rect x="776" y="214" width="296" height="48" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="790" y="234" fill="#475569" font-size="11" font-weight="600">Isolated worker CPU (950 calls) / RSS</text>
+  <text x="790" y="252" fill="#0f172a" font-size="13" font-weight="700">42.77 ms CPU  ·  19.07 MiB RSS</text>
+
+  <rect x="776" y="272" width="296" height="48" rx="6" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <text x="790" y="292" fill="#166534" font-size="11" font-weight="600">12,000-item queue dedup scan</text>
+  <text x="790" y="310" fill="#14532d" font-size="13" font-weight="700">679.02 ms wall  ·  +1.75 MiB RSS Δ</text>
+
+  <rect x="776" y="330" width="296" height="38" rx="6" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="924" y="353" text-anchor="middle" fill="#1e40af" font-size="11" font-weight="600">RSS delta: 83.60 → 85.35 MiB (8.3% of 1 GiB)</text>
+
+  <!-- Footer Summary Bar -->
+  <rect x="28" y="406" width="1064" height="86" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.3"/>
+  <text x="48" y="432" fill="#0f172a" font-size="13" font-weight="700">Misclassified Before → Fixed After (6 False-Auth Root Causes Eliminated)</text>
+  <text x="48" y="454" fill="#334155" font-size="11.2">1. Anti-bot ("confirm you're not a bot" + --cookies) → js_wall     2. Video ID containing "login" → extractor_no_formats     3. Hedged "may require login" → failed</text>
+  <text x="48" y="473" fill="#334155" font-size="11.2">4. "Unable to extract flashvars" + --cookies → extractor_no_formats     5. HTTP 401 + "sign in" → auth_required     6. HTTP 401 "session expired" → session_expired</text>
+</svg>

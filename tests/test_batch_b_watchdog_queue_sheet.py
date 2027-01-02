@@ -59,7 +59,10 @@ async def test_stall_watchdog_detection_snooze_retry_and_skip(tmp_path):
     assert enc._check_stall(now_mono=1700.0, stall_timeout_s=300.0) is False
     enc._is_paused = False
 
-    # 5. _notify_stall emits Retry/Skip/Wait buttons
+    # 5. A fresh confirmed stall emits Retry/Skip/Wait buttons.
+    assert not enc._check_stall(now_mono=1701.0, stall_timeout_s=300.0)
+    assert not enc._check_stall(now_mono=1702.0, stall_timeout_s=300.0)
+    assert enc._check_stall(now_mono=2002.0, stall_timeout_s=300.0)
     sent_calls = []
     with patch("bot.utils.msg_utils.reply_message", AsyncMock(side_effect=lambda *a, **kw: sent_calls.append((a, kw)) or MagicMock())):
         await enc._notify_stall()
@@ -67,9 +70,9 @@ async def test_stall_watchdog_detection_snooze_retry_and_skip(tmp_path):
     btns = sent_calls[0][1]["buttons"]
     cb_list = [get_button_data(b) for row in btns for b in row]
     assert cb_list == [
-        f"stl_r_{enc.compact_id}:{enc._attempt_nonce}".encode(),
-        f"stl_s_{enc.compact_id}:{enc._attempt_nonce}".encode(),
-        f"stl_w_{enc.compact_id}:{enc._attempt_nonce}".encode(),
+        f"stl_r_{enc.compact_id}:{enc._stall_alert_nonce}".encode(),
+        f"stl_s_{enc.compact_id}:{enc._stall_alert_nonce}".encode(),
+        f"stl_w_{enc.compact_id}:{enc._stall_alert_nonce}".encode(),
     ]
 
     # 6. Actions + e_callbacks routing
@@ -80,7 +83,7 @@ async def test_stall_watchdog_detection_snooze_retry_and_skip(tmp_path):
         q_wait = SimpleNamespace(
             from_user=SimpleNamespace(id=owner_id),
             message=MagicMock(chat=SimpleNamespace(id=-1001), id=901),
-            data=f"stl_w_{enc.compact_id}",
+            data=f"stl_w_{enc.compact_id}:{enc._stall_alert_nonce}",
             answer=AsyncMock(),
         )
         with patch.object(e_callbacks, "edit_message", AsyncMock()) as mock_edit:

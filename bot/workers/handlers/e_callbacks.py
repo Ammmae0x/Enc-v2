@@ -1077,30 +1077,31 @@ async def stall_watchdog_callback(client, query):
         )
         return
 
-    cur_nonce = getattr(enc, "_attempt_nonce", None)
-    if req_nonce is not None and cur_nonce and req_nonce != cur_nonce:
-        await safe_callback_answer(query, "Stale watchdog alert (a newer attempt is running).", show_alert=True)
+    async def expired_notice():
+        await safe_callback_answer(query, "Stale watchdog alert. This stall is no longer active.", show_alert=True)
         await edit_message(
             query,
-            "<b>ℹ️ Watchdog Notice Expired</b> (a newer encode attempt is already running).",
+            "<b>ℹ️ Watchdog Notice Expired</b> (stall recovered, consumed or replaced).",
             buttons=[],
             force=True,
             min_interval=0.0,
             parse_mode="html",
         )
-        return
+
+    if not enc.is_stall_notice_active(req_nonce):
+        return await expired_notice()
 
     action_map = {"r": "retry", "s": "skip", "w": "wait"}
     act = action_map[act_code]
-    short_ack = {"retry": "Retrying stalled encode…", "skip": "Skipping stalled job…", "wait": "Snoozed 10m."}[act]
-    await safe_callback_answer(query, short_ack)
+    await safe_callback_answer(query, "Checking that this stall is still active…")
 
-    # Clear buttons BEFORE awaiting _force_kill() so double-taps cannot kill a newly-spawned retry attempt
+    # Clear buttons before the destructive action; revalidate and atomically
+    # consume the specific notice after these Telegram awaits.
     if act in ("retry", "skip"):
         pending_html = (
-            "🔁 <b>Killing stalled FFmpeg and retrying job…</b>"
+            "🔁 <b>Checking stall before retry…</b>"
             if act == "retry"
-            else "⏭ <b>Stopping and skipping stalled job…</b>"
+            else "⏭ <b>Checking stall before skipping…</b>"
         )
         await edit_message(
             query,
@@ -1111,16 +1112,12 @@ async def stall_watchdog_callback(client, query):
             parse_mode="html",
         )
 
+    if not await enc.claim_stall_notice(req_nonce):
+        return await expired_notice()
     status_html = await enc.handle_stall_action(act, canceller=user_id)
-    if act == "wait" or act == "skip":
-        await edit_message(
-            query,
-            status_html,
-            buttons=[],
-            force=True,
-            min_interval=0.0,
-            parse_mode="html",
-        )
+    await edit_message(
+        query, status_html, buttons=[], force=True, min_interval=0.0, parse_mode="html",
+    )
 
 
 #######! FALLBACK PROBE !#######

@@ -119,13 +119,18 @@ def dedup_url_key(raw_url: str) -> str:
     return media_registry.dedup_url_key(raw_url)
 
 
+_MULTI_SITE_EXTRACTORS = frozenset(
+    {"generic", "html5", "kvs", "kvs:html5", "generic_kvs", "chibisafe", "chibisafe:album"}
+)
+
+
 def canonical_item_id(entry: dict[str, Any]) -> str:
     """Build canonical extractor+ID key when available, else normalized URL hash key."""
     extractor = media_registry.canonical_extractor_name(
         str(entry.get("extractor") or entry.get("extractor_key") or entry.get("ie_key") or "")
     )
     vid = str(entry.get("id") or "").strip()
-    if extractor and vid:
+    if extractor and vid and extractor not in _MULTI_SITE_EXTRACTORS:
         safe_id = re.sub(r"\s+", "_", vid)[:120]
         return f"ytdlp:{extractor}:{safe_id}"
     return dedup_url_key(str(entry.get("url") or entry.get("canonical_url") or ""))
@@ -173,11 +178,13 @@ def _queue_entry_dedup_keys(item: Any, meta: Any) -> set[str]:
                 if uk:
                     keys.add(uk)
         if meta.get("yt_extractor") and meta.get("yt_id"):
-            keys.add(
-                canonical_item_id(
-                    {"extractor": meta["yt_extractor"], "id": meta["yt_id"]}
+            ext_norm = media_registry.canonical_extractor_name(str(meta["yt_extractor"]))
+            if ext_norm and ext_norm not in _MULTI_SITE_EXTRACTORS:
+                keys.add(
+                    canonical_item_id(
+                        {"extractor": meta["yt_extractor"], "id": meta["yt_id"]}
+                    )
                 )
-            )
     return keys
 
 
@@ -250,11 +257,13 @@ def collect_existing_dedup_keys(
                     if uk:
                         keys.add(uk)
             if rec.get("yt_extractor") and rec.get("yt_id"):
-                keys.add(
-                    canonical_item_id(
-                        {"extractor": rec["yt_extractor"], "id": rec["yt_id"]}
+                ext_norm = media_registry.canonical_extractor_name(str(rec["yt_extractor"]))
+                if ext_norm and ext_norm not in _MULTI_SITE_EXTRACTORS:
+                    keys.add(
+                        canonical_item_id(
+                            {"extractor": rec["yt_extractor"], "id": rec["yt_id"]}
+                        )
                     )
-                )
     return keys
 
 
@@ -1187,7 +1196,11 @@ async def extract_collection(
                 if auth_mode:
                     raise RuntimeError(classified["category"])
                 raise _public_worker_error(classified, error_box, stage="resolve")
-            item_batches.extend(result_box.get("items") or ())
+            tail_items = result_box.get("items")
+            if tail_items is not None:
+                if not isinstance(tail_items, (list, tuple)) or len(item_batches) + len(tail_items) > max_items:
+                    raise ValueError("Invalid collection batch from worker")
+                item_batches.extend(tail_items)
             items = _sanitize_extracted_items(item_batches)
             if not items:
                 raise RuntimeError("failed" if auth_mode else "No playable public video URLs found at this link.")
@@ -1234,6 +1247,7 @@ def _build_merge_argv(stream_entries: list[tuple[Path, dict[str, Any]]], output_
         str(meta.get("acodec") or "").lower() not in ("", "none") for _, meta in stream_entries
     )
     mapped_implicit_video = False
+    mapped_implicit_audio = False
     audio_out_idx = 0
     bsf_args: list[str] = []
     if has_explicit_video or has_explicit_audio:
@@ -1242,11 +1256,19 @@ def _build_merge_argv(stream_entries: list[tuple[Path, dict[str, Any]]], output_
             acodec = str(meta.get("acodec") or "").lower()
             proto = str(meta.get("protocol") or "").lower()
             ext = str(meta.get("ext") or "").lower()
+            mapped_video_here = False
             if vcodec not in ("", "none"):
                 argv.extend(["-map", f"{idx}:v:0"])
-            elif not has_explicit_video and not mapped_implicit_video and vcodec == "" and acodec == "":
+                mapped_video_here = True
+            elif (
+                not has_explicit_video
+                and not mapped_implicit_video
+                and vcodec == ""
+                and acodec in ("", "none")
+            ):
                 argv.extend(["-map", f"{idx}:v:0"])
                 mapped_implicit_video = True
+                mapped_video_here = True
             if acodec not in ("", "none"):
                 argv.extend(["-map", f"{idx}:a:0"])
                 is_adts = (
@@ -1256,6 +1278,16 @@ def _build_merge_argv(stream_entries: list[tuple[Path, dict[str, Any]]], output_
                 )
                 if is_adts and acodec.startswith(("aac", "mp4a")):
                     bsf_args.extend([f"-bsf:a:{audio_out_idx}", "aac_adtstoasc"])
+                audio_out_idx += 1
+            elif (
+                not has_explicit_audio
+                and not mapped_implicit_audio
+                and not mapped_video_here
+                and acodec == ""
+                and vcodec in ("", "none")
+            ):
+                argv.extend(["-map", f"{idx}:a:0"])
+                mapped_implicit_audio = True
                 audio_out_idx += 1
     else:
         argv.extend(["-map", "0:v:0", "-map", "1:a:0?"])

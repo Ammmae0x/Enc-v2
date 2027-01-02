@@ -5,6 +5,7 @@ import http.client
 import importlib.util
 import ipaddress
 import json
+import math
 import os
 import queue
 import re
@@ -14,6 +15,7 @@ import threading
 import time
 import traceback
 import urllib.parse
+from datetime import UTC, datetime
 from pathlib import Path
 
 _channel = threading.Lock()
@@ -175,11 +177,15 @@ def _classify_kind(info, entry_count):
 
 def _entry_sort_key(entry):
     ts = entry.get("timestamp")
-    if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts) and ts > 0:
         return (1, float(ts))
     ud = str(entry.get("upload_date") or "").strip()
-    if len(ud) == 8 and ud.isdigit():
-        return (1, float(int(ud)))
+    if len(ud) == 8 and ud.isascii() and ud.isdigit():
+        try:
+            dt = datetime.strptime(ud, "%Y%m%d").replace(tzinfo=UTC)
+            return (1, dt.timestamp())
+        except ValueError:
+            return (0, 0.0)
     return (0, 0.0)
 
 
@@ -254,7 +260,12 @@ def _normalize_entry(entry, fallback_extractor="", fallback_uploader=""):
         ).strip()
     raw_url = _normalize_url_scheme(raw_url)
     vid = entry.get("id")
-    vid_str = str(vid).strip() if vid is not None else ""
+    if isinstance(vid, bool) or isinstance(vid, (dict, list, tuple, set)):
+        vid_str = ""
+    elif isinstance(vid, float) and not math.isfinite(vid):
+        vid_str = ""
+    else:
+        vid_str = str(vid).strip() if vid is not None else ""
     extractor = str(
         entry.get("extractor")
         or entry.get("extractor_key")
@@ -277,14 +288,16 @@ def _normalize_entry(entry, fallback_extractor="", fallback_uploader=""):
     if not raw_url:
         return None
     dur = entry.get("duration")
-    if isinstance(dur, bool) or not isinstance(dur, (int, float)) or dur <= 0:
+    if isinstance(dur, bool) or not isinstance(dur, (int, float)) or not math.isfinite(dur) or dur <= 0:
         dur = None
     else:
         dur = float(dur)
+    raw_title = entry.get("title")
+    title_str = raw_title.strip() if isinstance(raw_title, str) else ""
     item = {
         "url": raw_url,
         "id": vid_str,
-        "title": str(entry.get("title") or vid_str or "Untitled").strip()[:200],
+        "title": (title_str or vid_str or "Untitled")[:200],
         "duration": dur,
         "uploader": str(
             entry.get("uploader")
@@ -295,10 +308,10 @@ def _normalize_entry(entry, fallback_extractor="", fallback_uploader=""):
         "extractor": extractor[:80],
     }
     ts = entry.get("timestamp")
-    if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts > 0:
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts) and ts > 0:
         item["timestamp"] = float(ts)
     ud = str(entry.get("upload_date") or "").strip()
-    if len(ud) == 8 and ud.isdigit():
+    if len(ud) == 8 and ud.isascii() and ud.isdigit():
         item["upload_date"] = ud
     return item
 
@@ -2281,8 +2294,8 @@ def _make_guarded_cls(
                     {
                         "format_id": str(f.get("format_id") or ""),
                         "ext": str(f.get("ext") or ""),
-                        "vcodec": str(f.get("vcodec") or "none"),
-                        "acodec": str(f.get("acodec") or "none"),
+                        "vcodec": str(f.get("vcodec") or ""),
+                        "acodec": str(f.get("acodec") or ""),
                         "protocol": str(f.get("protocol") or ""),
                         "height": int(f.get("height") or 0),
                     }
@@ -2632,12 +2645,16 @@ def _run_extract(GuardedDL, config, *, auth_guard=None):
 
     registry_mod = _load_media_registry()
 
+    multi_site_extractors = frozenset(
+        {"generic", "html5", "kvs", "kvs:html5", "generic_kvs", "chibisafe", "chibisafe:album"}
+    )
+
     def _entry_dedup_keys(item):
         keys = set()
         ext_raw = str(item.get("extractor") or "").strip().lower()
         ext_k = registry_mod.canonical_extractor_name(ext_raw) if registry_mod is not None else ext_raw
         vid_k = str(item.get("id") or "").strip()
-        if ext_k and vid_k:
+        if ext_k and ext_k not in multi_site_extractors and vid_k:
             keys.add(f"id:{ext_k}:{vid_k}")
         raw_u = str(item.get("url") or "").strip()
         if raw_u:

@@ -129,3 +129,31 @@ async def test_success_log_distinguishes_unmeasured_and_zero(monkeypatch, tmp_pa
     assert len(logs) == 1
     assert expected in logs[0]
     assert "attempt_ms=" in logs[0]
+
+
+def test_sequential_download_attempts_do_not_reuse_stage_or_extractor(monkeypatch):
+    events = []
+    telemetry = {}
+    ticks = iter((10.0, 12.5, 20.0, 23.0))
+    monkeypatch.setattr(ytdlp_worker, "_worker_telemetry", telemetry)
+    monkeypatch.setattr(ytdlp_worker, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    monkeypatch.setattr(ytdlp_worker, "emit_event", lambda kind, payload: events.append((kind, payload)))
+
+    class ResolvedWorker(_ReturningWorker):
+        def download(self, urls):
+            telemetry.update(resolve_done_ts=10.5, extractor="first", last_error="stale error")
+            return super().download(urls)
+
+    config = {"url": "https://example.test/video"}
+    with pytest.raises(SystemExit):
+        ytdlp_worker._run_download(ResolvedWorker, config)
+    with pytest.raises(SystemExit):
+        ytdlp_worker._run_download(_ReturningWorker, config)
+    first, second = (payload for kind, payload in events if kind == "error")
+    assert first["stage"] == "download"
+    assert first["extractor"] == "first"
+    assert first["stage_timings"] == {"resolve_ms": 500.0, "download_ms": 2000.0}
+    assert second["stage"] == "resolve"
+    assert "extractor" not in second
+    assert second["stage_timings"] == {"resolve_ms": 3000.0}
+    assert telemetry["last_error"] == ""

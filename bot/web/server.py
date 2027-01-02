@@ -1045,7 +1045,9 @@ def create_app(token=""):
         from bot.utils.batch_utils import retry_needs_batch_selection
         from bot.utils.db_utils import save2db
         from bot.utils.queue_utils import (
-            QueueSnapshot, bump_queue_version, preserve_retry_after_unconfirmed_rollback,
+            QueueSnapshot,
+            bump_queue_version,
+            preserve_retry_after_unconfirmed_rollback,
         )
         from bot.utils.source_session_manager import (
             STATUS_AUTHORIZED,

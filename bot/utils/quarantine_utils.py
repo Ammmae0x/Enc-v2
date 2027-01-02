@@ -171,6 +171,10 @@ async def record_success(qid):
 
 
 def error_group(record):
+    from bot.utils.download_errors import legacy_unconfirmed_gone
+
+    if legacy_unconfirmed_gone(record) or record.get("recovery_category") == "source_review":
+        return "Source Review"
     text = " ".join(
         str(record.get(k, "")) for k in ("reason", "category", "err_type", "recovery_category", "error_category")
     ).lower()

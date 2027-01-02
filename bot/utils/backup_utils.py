@@ -22,7 +22,7 @@ from bot.utils import web_subs
 from bot.utils.bot_utils import atomic_write_chunks, atomic_write_text, get_queue
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.ui_utils import html_escape
-from bot.utils.file_io import await_worker_completion, file_io
+from bot.utils.file_io import file_io
 
 BACKUP_SCHEMA_NAME = "enc_v2_backup"
 BACKUP_SCHEMA_VERSION = 1
@@ -1502,8 +1502,10 @@ async def restore_backup_payload(
                             )
                     finally:
                         try:
-                            await _rollback_queue_state_locked()
-                            await file_io(undo)
+                            try:
+                                await _rollback_queue_state_locked()
+                            finally:
+                                await file_io(undo)
                         finally:
                             if persist_db:
                                 restored = await save2db_queue_and_batches() if batches_modified else await save2db()
@@ -1513,9 +1515,11 @@ async def restore_backup_payload(
                         raise RuntimeError("Backup rollback MongoDB acknowledgement unconfirmed")
 
                 try:
-                    # Do not release queue/batch/config ownership while a
-                    # cancelled restore still has a rollback writer running.
-                    await await_worker_completion(rollback_restore())
+                    # Queue persistence checks the *current task* owns the
+                    # queue/batch locks. Run rollback here, not in a child task.
+                    # file_io settles any cancelled thread writers before
+                    # releasing ownership.
+                    await rollback_restore()
                 except BaseException as rollback_exc:
                     from bot.workers.auto import transcode
 

@@ -29,11 +29,12 @@ _MAX_EXTRACTOR_BODY_BYTES = 4 * 1024 * 1024
 
 
 class _BoundedResponseReader:
-    """Wrap a yt-dlp HTTP response handle so .read() cannot buffer more than limit bytes."""
+    """Wrap a yt-dlp HTTP response handle so cumulative .read() calls cannot exceed limit bytes."""
 
     def __init__(self, inner: Any, limit: int = _MAX_EXTRACTOR_BODY_BYTES) -> None:
         self._inner = inner
         self._limit = int(limit)
+        self._bytes_read = 0
 
     def read(self, amt: int | None = None) -> bytes:
         hdrs = getattr(self._inner, "headers", None)
@@ -45,20 +46,35 @@ class _BoundedResponseReader:
                     f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
                     expected=True,
                 )
-        cap = self._limit if amt is None or amt < 0 else min(int(amt), self._limit)
-        buf = bytearray()
-        while len(buf) <= cap:
-            chunk = self._inner.read(min(65536, cap + 1 - len(buf)))
-            if not chunk:
-                break
-            buf.extend(chunk)
-        if len(buf) > self._limit:
+        remaining = self._limit - self._bytes_read
+        if remaining < 0:
             self._close_inner()
             raise ExtractorError(
                 f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
                 expected=True,
             )
-        return bytes(buf[:cap]) if amt is not None and amt >= 0 else bytes(buf)
+        # A finite read must not consume a lookahead byte and discard it.
+        # Probe past the limit only when the requested read would cross it.
+        if amt == 0:
+            return b""
+        target = remaining + 1 if amt is None or amt < 0 else min(int(amt), remaining + 1)
+        buf = bytearray()
+        while len(buf) < target:
+            want = min(65536, target - len(buf))
+            if want <= 0:
+                break
+            chunk = self._inner.read(want)
+            if not chunk:
+                break
+            buf.extend(chunk)
+        self._bytes_read += len(buf)
+        if self._bytes_read > self._limit:
+            self._close_inner()
+            raise ExtractorError(
+                f"Response exceeded the {self._limit // (1024 * 1024)} MiB limit",
+                expected=True,
+            )
+        return bytes(buf)
 
     def _close_inner(self) -> None:
         close_fn = getattr(self._inner, "close", None)
@@ -3894,6 +3910,8 @@ class PixeldrainListIE(_BoundedResponseMixin, InfoExtractor):
             status = _http_status(exc)
             if status in (404, 410):
                 raise ExtractorError("Pixeldrain list not found or expired", expected=True) from exc
+            if status == 429:
+                raise ExtractorError("Pixeldrain rate limit or quota exceeded (429)", expected=True) from exc
             raise ExtractorError(f"Pixeldrain list request failed: {_scrub(exc)}", expected=True) from exc
 
         if not isinstance(data, dict) or data.get("success") is False:
@@ -4607,11 +4625,14 @@ class KvsHtml5AdapterIE(_BoundedResponseMixin, InfoExtractor):
             page_html = self._download_webpage(url, url.rsplit("/", 1)[-1] or host, note=f"Downloading {host} page", headers=headers)
         _check_js_wall(page_html, host, headers=resp_hdrs)
         f_parsed = urllib.parse.urlsplit(final_url)
+        f_host = (f_parsed.hostname or "").strip().lower().rstrip(".")
+        if f_host and any(f_host == d or f_host.endswith("." + d) for d in _NO_REFERER_DOMAINS):
+            omit_referer = True
         if not omit_referer and f_parsed.netloc:
             final_origin = f"{(f_parsed.scheme or 'https').lower()}://{f_parsed.netloc}"
             media_headers = {"User-Agent": ua, "Referer": f"{final_origin}/"}
         else:
-            media_headers = dict(headers)
+            media_headers = {"User-Agent": ua} if omit_referer else dict(headers)
         extracted, blocked_ssrf, saw_preview_only = _extract_html5_or_kvs_detail(page_html, final_url)
         embed_title = extracted["title"]
         embed_thumb = extracted["thumbnail"]
@@ -5297,8 +5318,8 @@ class PmvHavenIE(_BoundedResponseMixin, InfoExtractor):
             )
         except ExtractorError as exc:
             status = _http_status(exc)
-            if status == 404:
-                raise ExtractorError(f"PMVHaven video not found (HTTP 404): {vid}", expected=True) from exc
+            if status in (404, 410):
+                raise ExtractorError(f"PMVHaven video not found (HTTP {status}): {vid}", expected=True) from exc
             raise
         if not isinstance(payload, dict) or payload.get("success") is False:
             raise ExtractorError(f"PMVHaven video not found or unavailable: {vid}", expected=True)

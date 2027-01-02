@@ -705,11 +705,13 @@ def _sanitize_extractor_label(raw: Any) -> str:
 def _sanitize_stage_timings(raw: Any) -> dict[str, float]:
     if not isinstance(raw, dict):
         return {}
+    from bot.utils.download_errors import sanitize_elapsed_ms
+
     out: dict[str, float] = {}
     for key in ("preflight_ms", "resolve_ms", "download_ms", "merge_ms", "verify_ms"):
-        val = raw.get(key)
-        if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val >= 0.0:
-            out[key] = round(min(86_400_000.0, float(val)), 1)
+        val = sanitize_elapsed_ms(raw.get(key))
+        if val is not None:
+            out[key] = val
     return out
 
 
@@ -1692,7 +1694,9 @@ async def download(
                         )
                 await _guard(folder, reserve)
                 res_ext = "" if auth_mode else _sanitize_extractor_label(result_box.get("extractor"))
-                worker_timings = _sanitize_stage_timings(result_box.get("stage_timings"))
+                worker_timings = (
+                    {} if auth_mode else _sanitize_stage_timings(result_box.get("stage_timings"))
+                )
                 folder_path = Path(folder)
                 files = list(result_box.get("files") or ())
                 merge_ms = 0.0
@@ -1839,8 +1843,8 @@ async def download(
                         LOGS.debug("[ytdlp] on_meta callback failed (non-fatal): %s", meta_exc)
                 from bot.utils.host_telemetry import record_download_event
 
-                resolve_ms = float(worker_timings.get("resolve_ms") or 0.0)
-                dl_ms = float(worker_timings.get("download_ms") or 0.0)
+                resolve_ms = worker_timings.get("resolve_ms")
+                dl_ms = worker_timings.get("download_ms")
                 record_download_event(
                     host,
                     ok=True,
@@ -1854,17 +1858,18 @@ async def download(
                 )
                 LOGS.info(
                     "[ytdlp] download ok host=%s extractor=%s mode=%s size_mb=%.2f speed_mbs=%.2f "
-                    "preflight_ms=%.0f resolve_ms=%.0f download_ms=%.0f merge_ms=%.0f verify_ms=%.0f height=%d",
+                    "preflight_ms=%.0f resolve_ms=%s download_ms=%s merge_ms=%.0f verify_ms=%.0f attempt_ms=%.0f height=%d",
                     host,
                     res_ext or "unknown",
                     dl_mode,
                     size_mb,
                     speed_mbs,
                     preflight_ms,
-                    resolve_ms,
-                    dl_ms,
+                    f"{resolve_ms:.0f}" if resolve_ms is not None else "none",
+                    f"{dl_ms:.0f}" if dl_ms is not None else "none",
                     merge_ms,
                     verify_ms,
+                    elapsed * 1000.0,
                     int(actual_height),
                 )
                 return str(target)

@@ -2314,14 +2314,18 @@ def _build_worker_stage_timings():
     if start_ts is None:
         return {}
     resolve_ts = _worker_telemetry.get("resolve_done_ts")
-    end_ts = _worker_telemetry.get("dl_end_ts") or time.monotonic()
+    end_ts = _worker_telemetry.get("dl_end_ts")
+    if end_ts is None:
+        end_ts = time.monotonic()
     timings = {}
     if resolve_ts is not None and resolve_ts >= start_ts:
         timings["resolve_ms"] = round((resolve_ts - start_ts) * 1000.0, 1)
         if end_ts >= resolve_ts:
             timings["download_ms"] = round((end_ts - resolve_ts) * 1000.0, 1)
-    elif end_ts >= start_ts:
-        timings["download_ms"] = round((end_ts - start_ts) * 1000.0, 1)
+    elif resolve_ts is None and end_ts >= start_ts:
+        # No process_info witness: all observed work is resolution. Do
+        # not report transfer latency for a download that never started.
+        timings["resolve_ms"] = round((end_ts - start_ts) * 1000.0, 1)
     return timings
 
 
@@ -2925,9 +2929,12 @@ def _run_download(GuardedDL, config, *, auth_guard=None):
                     err_payload["detail"] = err_logger.last_error
                 if _worker_telemetry.get("extractor"):
                     err_payload["extractor"] = _worker_telemetry["extractor"]
-            stage_timings = _build_worker_stage_timings()
-            if stage_timings:
-                err_payload["stage_timings"] = stage_timings
+                err_payload["stage"] = (
+                    "resolve" if _worker_telemetry.get("resolve_done_ts") is None else "download"
+                )
+                stage_timings = _build_worker_stage_timings()
+                if stage_timings:
+                    err_payload["stage_timings"] = stage_timings
             emit_event("error", err_payload)
             sys.exit(1)
         recorded_meta = ydl.recorded_meta
@@ -3006,9 +3013,10 @@ def _run_download(GuardedDL, config, *, auth_guard=None):
 
     files.sort(key=_stream_order)
     res_payload = {"files": files, "download_mode": dl_mode, **recorded_meta}
-    stage_timings = _build_worker_stage_timings()
-    if stage_timings:
-        res_payload["stage_timings"] = stage_timings
+    if not authorized_mode:
+        stage_timings = _build_worker_stage_timings()
+        if stage_timings:
+            res_payload["stage_timings"] = stage_timings
     emit_event("result", res_payload)
 
 

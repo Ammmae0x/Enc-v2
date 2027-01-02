@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="421" viewBox="0 0 1000 421" role="img" aria-labelledby="title desc">
+ <title id="title">Download diagnostics must report the stage actually reached</title>
+ <desc id="desc">Controlled worker returns nonzero before resolution. Before fix, stage absent and download duration 2500 ms. After, resolve stage and resolve duration 2500 ms without a download measurement. Authorized events omit detailed timings; malformed optional integers preserve the original 429 error.</desc>
+ <rect width="1000" height="421" rx="18" fill="#111827"/>
+ <g font-family="system-ui,sans-serif" fill="#e5e7eb">
+  <text x="34" y="45" font-size="25" font-weight="700">No transfer started ≠ a failed transfer</text>
+  <text x="34" y="74" font-size="15" fill="#94a3b8">Deterministic worker replay • clock 10.0 → 12.5 s • no external media fetched</text>
+  <rect x="34" y="100" width="450" height="140" rx="11" fill="#351e2d" stroke="#fb7185"/>
+  <text x="53" y="130" font-size="19" font-weight="700" fill="#fda4af">BEFORE • incorrect attribution</text>
+  <text x="53" y="163" font-family="monospace" font-size="17">stage: absent → defaults to download</text>
+  <text x="53" y="191" font-family="monospace" font-size="18">download_ms: 2500</text>
+  <text x="53" y="219" font-size="15" fill="#fda4af">Actual resolve failure was mislabeled.</text>
+  <rect x="516" y="100" width="450" height="140" rx="11" fill="#12342d" stroke="#34d399"/>
+  <text x="535" y="130" font-size="19" font-weight="700" fill="#6ee7b7">AFTER • evidence-based attribution</text>
+  <text x="535" y="163" font-family="monospace" font-size="18">stage: resolve</text>
+  <text x="535" y="191" font-family="monospace" font-size="18">resolve_ms: 2500</text>
+  <text x="535" y="219" font-size="15" fill="#6ee7b7">Download duration remains unknown.</text>
+  <rect x="34" y="258" width="932" height="130" rx="11" fill="#1f2937"/>
+  <text x="54" y="287" font-size="18" font-weight="600">Additional diagnostic boundary checks</text>
+  <text x="54" y="315" font-size="16">Authorized worker: minimal error; detailed timings not emitted.</text>
+  <text x="54" y="341" font-size="16">Oversized optional integer: bounded timing; original HTTP 429 preserved.</text>
+  <text x="54" y="367" font-size="16">Success log: absent timing = none; actual zero = 0; attempt duration measured separately.</text>
+ </g>
+</svg>

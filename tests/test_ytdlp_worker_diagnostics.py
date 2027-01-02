@@ -210,7 +210,9 @@ def test_worker_nonzero_download_retcode_emits_error(monkeypatch):
     assert ev_type == "error"
     assert ev_payload["code"] == "failed"
     assert ev_payload["message"] == "yt-dlp exited with status 2"
-    assert ev_payload["stage_timings"]["download_ms"] >= 0.0
+    assert ev_payload["stage"] == "resolve"
+    assert ev_payload["stage_timings"]["resolve_ms"] >= 0.0
+    assert "download_ms" not in ev_payload["stage_timings"]
 
 
 def test_worker_main_download_error_attaches_sanitized_detail(monkeypatch):

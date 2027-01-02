@@ -560,8 +560,11 @@ class DirectHTTP:
                                     or (prev_p.hostname or "").lower() != (next_p.hostname or "").lower()
                                     or prev_p.port != next_p.port
                                 ):
-                                    req_headers.pop("Referer", None)
-                                    req_headers.pop("Origin", None)
+                                    from bot.utils.ytdlp_worker import _prepare_public_redirect_headers
+
+                                    req_headers = _prepare_public_redirect_headers(
+                                        req_headers, current_url, next_url
+                                    )
                                 current_url = next_url
                                 redirected = True
                                 break

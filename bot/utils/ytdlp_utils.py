@@ -1348,6 +1348,14 @@ def _is_retryable_token_error(error_box: dict[str, Any]) -> bool:
     code = str(error_box.get("code") or "").lower()
     if code in ("auth", "disk", "live", "height", "unsupported"):
         return False
+    hint = str(error_box.get("evidence_hint") or "").strip().lower()
+    stage = str(error_box.get("stage") or "").strip().lower()
+    if hint in ("http_403_challenge", "http_403_nosuchkey", "http_403_session_expired"):
+        return False
+    if hint == "http_403_signed_url_expired":
+        return stage == "download" and error_box.get("http_status") == 403
+    if error_box.get("http_status") == 403:
+        return False  # never refresh a denied request based on ambiguous wording alone
     detail = f"{error_box.get('message') or ''} {error_box.get('detail') or ''}".lower()
     if any(
         blk in detail

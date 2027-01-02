@@ -859,9 +859,14 @@ def _make_keepalive_http_handler(
 
     class _KeepAliveHTTPHandler(base_http_handler):
         def _collect_headers(self, req):
-            headers = dict(req.unredirected_hdrs)
-            headers.update({k: v for k, v in req.headers.items() if k not in headers})
-            return {k.title(): v for k, v in headers.items()}
+            merged = {}
+            for k, v in (getattr(req, "unredirected_hdrs", None) or {}).items():
+                merged[str(k).title()] = v
+            for k, v in (getattr(req, "headers", None) or {}).items():
+                tk = str(k).title()
+                if tk not in merged:
+                    merged[tk] = v
+            return merged
 
         def do_open(self, http_class, req, **http_conn_args):
             if auth_guard is None:
@@ -937,7 +942,7 @@ def _make_keepalive_http_handler(
             else:
                 headers = raw_headers
                 headers["Connection"] = "keep-alive"
-                headers.setdefault("Host", host_port)
+                headers["Host"] = host_port
             parsed = urllib.parse.urlsplit(full_url)
             hostname = parsed.hostname or host_port
             port = parsed.port or (443 if scheme == "https" else 80)
@@ -1353,6 +1358,15 @@ _PUBLIC_CROSS_ORIGIN_STRIP_EXACT = frozenset(
         "cookie2",
         "referer",
         "origin",
+        "host",
+        "connection",
+        "content-length",
+        "transfer-encoding",
+        "keep-alive",
+        "proxy-connection",
+        "te",
+        "trailer",
+        "upgrade",
         "x-api-key",
         "x-csrf-token",
         "x-xsrf-token",
@@ -1360,6 +1374,44 @@ _PUBLIC_CROSS_ORIGIN_STRIP_EXACT = frozenset(
     }
 )
 _PUBLIC_CROSS_ORIGIN_STRIP_PREFIXES = ("x-auth-", "x-access-", "x-session-", "x-csrf-", "x-xsrf-")
+# Explicit source integration only: a guessed last-two-label public suffix
+# is not a trustworthy same-site boundary (e.g. unrelated hosted tenants).
+_PUBLIC_REFERER_SITE_ROOTS = frozenset({"freepornvideos.xxx"})
+_SIGNED_URL_SIG_KEYS = frozenset(
+    {
+        "x-amz-signature",
+        "signature",
+        "sig",
+        "hash",
+        "token",
+        "hmac",
+        "md5",
+        "st",
+        "h",
+        "s",
+        "key-pair-id",
+        "policy",
+    }
+)
+_SIGNED_URL_EXP_KEYS = frozenset({"expires", "exp", "validto", "e", "ttl_exp"})
+
+
+def _is_same_site_https_redirect(source_url: str, target_url: str) -> bool:
+    """Only explicitly reviewed public source-site roots may retain an origin Referer."""
+    try:
+        pa = urllib.parse.urlsplit(str(source_url or ""))
+        pb = urllib.parse.urlsplit(str(target_url or ""))
+        if pa.scheme.lower() != "https" or pb.scheme.lower() != "https":
+            return False
+        if pa.port not in (None, 443) or pb.port not in (None, 443):
+            return False
+        if any(x is not None for x in (pa.username, pa.password, pb.username, pb.password)):
+            return False
+        sa, sb = (p.hostname or "" for p in (pa, pb))
+        return any((sa == root or sa.endswith("." + root)) and (sb == root or sb.endswith("." + root))
+                   for root in _PUBLIC_REFERER_SITE_ROOTS)
+    except ValueError:
+        return False
 
 
 def _strip_public_cross_origin_headers(headers: dict) -> dict:
@@ -1370,6 +1422,175 @@ def _strip_public_cross_origin_headers(headers: dict) -> dict:
             continue
         out[k] = v
     return out
+
+
+def _prepare_public_redirect_headers(headers: dict, source_url: str, target_url: str) -> dict:
+    """Strip sensitive/Host/hop-by-hop headers cross-origin; allow origin-only Referer on same-site HTTPS."""
+    cleaned = _strip_public_cross_origin_headers(headers)
+    referer = next((v for k, v in (headers or {}).items() if str(k).lower() == "referer"), "")
+    try:
+        valid_referer = _same_url_origin(source_url, str(referer))
+    except ValueError:
+        valid_referer = False
+    if _is_same_site_https_redirect(source_url, target_url) and valid_referer:
+        src_host = (urllib.parse.urlsplit(str(source_url or "")).hostname or "").lower()
+        if src_host:
+            cleaned["Referer"] = f"https://{src_host}/"
+    return cleaned
+
+
+def _reject_non_video_content_type(ctype: str) -> None:
+    ct = str(ctype or "").lower().split(";", 1)[0].strip()
+    if ct.startswith(("text/html", "application/xhtml+xml")):
+        raise ValueError("Server returned an HTML/challenge page instead of a playable video")
+    if ct.startswith("image/"):
+        raise ValueError("Server returned an image or non-video payload instead of a playable video")
+    if ct in ("application/json", "text/plain", "text/xml", "application/xml") or ct.endswith("+json"):
+        raise ValueError("Server returned a JSON/text error payload instead of a playable video")
+
+
+def _reject_non_video_magic_bytes(head: bytes) -> None:
+    if not head:
+        return
+    if head.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")) or (
+        len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    ):
+        raise ValueError("Server returned an image or non-video payload instead of a playable video")
+    stripped = head.lstrip()[:256].lower()
+    if stripped.startswith((b"<!doctype html", b"<html", b"<head", b"<body", b"<?xml", b"<error")):
+        raise ValueError("Server returned an HTML/challenge page instead of a playable video")
+    if stripped.startswith(b"{") and any(tok in stripped for tok in (b'"error"', b'"message"', b'"status"')):
+        raise ValueError("Server returned a JSON/text error payload instead of a playable video")
+
+
+def _signed_url_is_expired(url: str, *, now_wall: float | None = None) -> bool:
+    """Return True only when a signed URL carries a signature param AND a verified past expiry timestamp."""
+    if not url or "?" not in url:
+        return False
+    now = time.time() if now_wall is None else float(now_wall)
+    parsed = urllib.parse.urlsplit(str(url))
+    pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=False)
+    if not pairs:
+        return False
+    params = {k.strip().lower(): v.strip() for k, v in pairs if k and k.strip()}
+    if not (set(params) & _SIGNED_URL_SIG_KEYS):
+        return False
+    amz_date = params.get("x-amz-date", "")
+    amz_exp = params.get("x-amz-expires", "")
+    if amz_date and amz_exp.isdigit():
+        try:
+            from datetime import UTC, datetime
+
+            dt = datetime.strptime(amz_date, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+            exp_s = int(amz_exp)
+            if 0 < exp_s <= 31_536_000 and (dt.timestamp() + exp_s) < now:
+                return True
+        except (ValueError, OverflowError):
+            pass
+    for key in _SIGNED_URL_EXP_KEYS:
+        raw_val = params.get(key, "")
+        if raw_val.isdigit():
+            ts = int(raw_val)
+            if 1_000_000_000 <= ts <= 4_102_444_800 and ts < now:
+                return True
+    return False
+
+
+def _inspect_http_403_evidence(
+    exc: BaseException,
+    *,
+    media_url: str = "",
+    now_wall: float | None = None,
+    range_probe: bool = False,
+) -> str:
+    """Inspect bounded HTTP 403 response evidence; never trust a pre-redirect media_url."""
+    cur: BaseException | None = exc
+    seen: set[int] = set()
+    resp_obj = None
+    for _ in range(6):
+        if cur is None or id(cur) in seen:
+            break
+        seen.add(id(cur))
+        cached = getattr(cur, "enc_http_403_evidence", None)
+        if isinstance(cached, str):
+            return cached
+        cand_resp = getattr(cur, "response", None)
+        cand_status = getattr(cur, "status", None)
+        if cand_status is None and cand_resp is not None:
+            cand_status = getattr(cand_resp, "status", None)
+        if cand_resp is not None and cand_status == 403:
+            resp_obj = cand_resp
+            break
+        info = getattr(cur, "exc_info", None)
+        nxt = (
+            (info[1] if isinstance(info, tuple) and len(info) > 1 else None)
+            or getattr(cur, "cause", None)
+            or cur.__cause__
+            or cur.__context__
+        )
+        cur = nxt if isinstance(nxt, BaseException) else None
+
+    body_low = ""
+    cf_mitigated = ""
+    accept_ranges = ""
+    failed_url = ""
+    if resp_obj is not None:
+        try:
+            failed_url = str(getattr(resp_obj, "url", "") or "")
+            hdrs = getattr(resp_obj, "headers", None)
+            if hdrs is not None and hasattr(hdrs, "get"):
+                cf_mitigated = str(hdrs.get("cf-mitigated") or hdrs.get("CF-Mitigated") or "").strip().lower()
+                accept_ranges = str(hdrs.get("Accept-Ranges") or hdrs.get("accept-ranges") or "").strip().lower()
+            elif hdrs is not None and hasattr(hdrs, "items"):
+                for hk, hv in hdrs.items():
+                    if str(hk).lower() == "cf-mitigated":
+                        cf_mitigated = str(hv or "").strip().lower()
+                        break
+            read_fn = getattr(resp_obj, "read", None)
+            if callable(read_fn):
+                raw_chunk = read_fn(4096)
+                if isinstance(raw_chunk, (bytes, bytearray)):
+                    body_low = bytes(raw_chunk[:4096]).decode("utf-8", errors="ignore").lower()
+        except Exception:  # optional bounded evidence, never masks original HTTP error
+            body_low = ""
+        finally:
+            close_fn = getattr(resp_obj, "close", None)
+            if callable(close_fn):
+                with contextlib.suppress(OSError, ValueError):
+                    close_fn()
+
+    if cf_mitigated == "challenge" or any(
+        tok in body_low
+        for tok in ("cf-challenge", "just a moment", "attention required", "verify you are human", "turnstile")
+    ):
+        return "http_403_challenge"
+    if "nosuchkey" in body_low:
+        return "http_403_nosuchkey"
+    if any(
+        tok in body_low
+        for tok in ("session expired", "session has expired", "auth token expired", "oauth token expired")
+    ):
+        return "http_403_session_expired"
+    if any(
+        tok in body_low
+        for tok in (
+            "request has expired",
+            "signature expired",
+            "expired signature",
+            "signature has expired",
+            "presigned url expired",
+            "url signature expired",
+        )
+    ):
+        return "http_403_signed_url_expired"
+    # A stale pre-redirect URL is not evidence about the actual denied request.
+    if failed_url and _signed_url_is_expired(failed_url, now_wall=now_wall):
+        return "http_403_signed_url_expired"
+    if range_probe and accept_ranges == "none" and body_low.strip() in (
+        "range requests are not supported", "range requests not supported", "range not supported",
+    ):
+        return "http_403_range_unsupported"
+    return ""
 
 
 def _download_ranged_http(
@@ -1391,6 +1612,21 @@ def _download_ranged_http(
     from yt_dlp.networking import Request
     from yt_dlp.networking.exceptions import HTTPError as YdlHTTPError
     from yt_dlp.networking.exceptions import IncompleteRead, TransportError
+    from yt_dlp.utils import DownloadError
+
+    def range_denial(err):
+        # The provider must explicitly describe unsupported Range semantics.
+        # A generic 403, a challenge or an auth denial is terminal; no second GET.
+        hint = _inspect_http_403_evidence(err, range_probe=True) if auth_guard is None else ""
+        if auth_guard is not None:
+            resp = getattr(err, "response", None)
+            if resp is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    resp.close()
+        err.enc_http_403_evidence = hint
+        if hint == "http_403_range_unsupported":
+            return None
+        return DownloadError("HTTP Error 403: Forbidden", exc_info=(type(err), err, None))
 
     url = str(info.get("url") or "")
     if not url.lower().startswith(("http://", "https://")):
@@ -1411,11 +1647,20 @@ def _download_ranged_http(
         raise
     except YdlHTTPError as err:
         resp = getattr(err, "response", None)
-        if getattr(err, "status", None) in (429, 503):
+        status = getattr(err, "status", None)
+        if status in (429, 503):
             ra_parsed = _parse_retry_after_header(getattr(resp, "headers", None) if resp is not None else None)
             ra_s = ra_parsed if ra_parsed is not None else 1.5
             ydl._last_ranged_throttled = True
             time.sleep(min(5.0, max(0.0, ra_s)))
+        elif status == 403:
+            denial = range_denial(err)
+            if denial is not None:
+                raise denial from err
+            ydl._last_ranged_rejected = True
+            return None
+        elif status in (405, 416, 501):
+            ydl._last_ranged_rejected = True
         if resp is not None:
             with contextlib.suppress(OSError, ValueError):
                 resp.close()
@@ -1428,8 +1673,7 @@ def _download_ranged_http(
 
     try:
         ctype = str(probe.headers.get("Content-Type") or "").lower()
-        if ctype.startswith(("text/html", "application/xhtml+xml")):
-            raise ValueError("Server returned an HTML/challenge page instead of a playable video")
+        _reject_non_video_content_type(ctype)
         if getattr(probe, "status", None) != 206:
             return None
         probe_ce = str(probe.headers.get("Content-Encoding") or "").strip().lower()
@@ -1446,7 +1690,7 @@ def _download_ranged_http(
             return None
         final_url = str(getattr(probe, "url", None) or url)
         if auth_guard is None and not _same_url_origin(url, final_url):
-            req_headers = _strip_public_cross_origin_headers(req_headers)
+            req_headers = _prepare_public_redirect_headers(req_headers, url, final_url)
         # Drain the 1-byte probe body so the keep-alive socket returns cleanly to the pool.
         with contextlib.suppress(OSError, TransportError):
             probe.read(64)
@@ -1481,6 +1725,7 @@ def _download_ranged_http(
     abort_event = threading.Event()
     fallback_event = threading.Event()
     throttled_event = threading.Event()
+    rejected_event = threading.Event()
     fatal_error = [None]
     hooks = list(getattr(ydl, "_progress_hooks", ()))
 
@@ -1509,6 +1754,8 @@ def _download_ranged_http(
                 except queue.Empty:
                     return
                 pos = start
+                head_buf = bytearray()
+                head_checked = start != 0
                 for attempt in range(4):
                     if abort_event.is_set():
                         return
@@ -1537,6 +1784,7 @@ def _download_ranged_http(
                             fallback_event.set()
                             abort_event.set()
                             return
+                        _reject_non_video_content_type(str(resp.headers.get("Content-Type") or ""))
                         slice_ce = str(resp.headers.get("Content-Encoding") or "").strip().lower()
                         slice_etag = str(resp.headers.get("ETag") or "").strip()
                         slice_lm = str(resp.headers.get("Last-Modified") or "").strip()
@@ -1559,6 +1807,13 @@ def _download_ranged_http(
                             data = resp.read(want)
                             if not data:
                                 break
+                            if not head_checked:
+                                need = 512 - len(head_buf)
+                                if need > 0:
+                                    head_buf.extend(data[:need])
+                                _reject_non_video_magic_bytes(bytes(head_buf))
+                                if len(head_buf) >= 512:
+                                    head_checked = True
                             mv = memoryview(data)
                             w_off = 0
                             while w_off < len(mv):
@@ -1595,6 +1850,9 @@ def _download_ranged_http(
                                 },
                                 done_now=done_now,
                             )
+                        if not head_checked and head_buf:
+                            _reject_non_video_magic_bytes(bytes(head_buf))
+                            head_checked = True
                         if abort_event.is_set():
                             return
                         if pos > end:
@@ -1603,10 +1861,19 @@ def _download_ranged_http(
                             fallback_event.set()
                             abort_event.set()
                             return
-                    except PermissionError as exc:
+                    except (PermissionError, ValueError) as exc:
                         _record_fatal(exc)
                         return
                     except YdlHTTPError as err:
+                        if getattr(err, "status", None) == 403:
+                            denial = range_denial(err)
+                            if denial is not None:
+                                _record_fatal(denial)
+                                return
+                            rejected_event.set()
+                            fallback_event.set()
+                            abort_event.set()
+                            return
                         err_resp = getattr(err, "response", None)
                         err_hdrs = None
                         if err_resp is not None:
@@ -1623,7 +1890,8 @@ def _download_ranged_http(
                             fallback_event.set()
                             abort_event.set()
                             return
-                        if status in (416, 403, 405, 501):
+                        if status in (416, 405, 501):
+                            rejected_event.set()
                             fallback_event.set()
                             abort_event.set()
                             return
@@ -1687,6 +1955,8 @@ def _download_ranged_http(
             wait_s = retry_after[0] if retry_after[0] is not None else 1.5
             if wait_s > 0:
                 time.sleep(min(5.0, wait_s))
+        if rejected_event.is_set():
+            ydl._last_ranged_rejected = True
         return None
 
     os.replace(tmp_path, name)
@@ -1772,7 +2042,9 @@ def _make_guarded_cls(
 
                 combined_hdrs = dict(getattr(req, "unredirected_hdrs", {}) or {})
                 combined_hdrs.update(dict(getattr(req, "headers", {}) or {}))
-                clean_hdrs = _strip_public_cross_origin_headers(combined_hdrs)
+                clean_hdrs = _prepare_public_redirect_headers(
+                    combined_hdrs, req.full_url, joined
+                )
                 req = _UrllibRequest(
                     joined,
                     data=getattr(req, "data", None),
@@ -1824,6 +2096,7 @@ def _make_guarded_cls(
             self._range_reserve = 0
             self._range_buffer_size = _DEFAULT_BUFFER_SIZE
             self._last_ranged_throttled = False
+            self._last_ranged_rejected = False
             self._download_mode = ""
             self._auth_guard = auth_guard
             if auth_guard is not None:
@@ -1859,6 +2132,7 @@ def _make_guarded_cls(
 
         def dl(self, name, info, subtitle=False, test=False):
             self._last_ranged_throttled = False
+            self._last_ranged_rejected = False
             if mode == "download" and (
                 info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming")
             ):
@@ -1884,6 +2158,7 @@ def _make_guarded_cls(
                         cur_c = nxt_c
                     for conns in step_conns:
                         self._last_ranged_throttled = False
+                        self._last_ranged_rejected = False
                         res = _download_ranged_http(
                             self,
                             name,
@@ -1897,14 +2172,18 @@ def _make_guarded_cls(
                             return res
                         if not self._last_ranged_throttled:
                             break
-                    if self._last_ranged_throttled and "http_chunk_size" in self.params:
-                        # Avoid hammering a 429/503 host with extra Range requests in HttpFD fallback.
-                        self._download_mode = "http-single-throttled"
+                    if (self._last_ranged_throttled or self._last_ranged_rejected) and "http_chunk_size" in self.params:
+                        # Avoid repeating throttled or rejected Range: requests in HttpFD fallback.
+                        self._download_mode = (
+                            "http-single-throttled" if self._last_ranged_throttled else "http-single-no-range"
+                        )
                         saved_chunk = self.params.pop("http_chunk_size")
                         try:
                             return super().dl(name, info, subtitle, test)
                         finally:
                             self.params["http_chunk_size"] = saved_chunk
+                    if self._last_ranged_rejected:
+                        self._download_mode = "http-single-no-range"
             if not self._download_mode:
                 proto = str(info.get("protocol") or "").lower()
                 self._download_mode = "hls-native" if proto.startswith("m3u8") else "http-stream"
@@ -3007,6 +3286,10 @@ def main():
                 payload["exc_class"] = found_exc_class
             if found_hint:
                 payload["evidence_hint"] = found_hint
+            if found_status == 403:
+                hint_403 = _inspect_http_403_evidence(exc)
+                if hint_403:
+                    payload["evidence_hint"] = hint_403
             stage_timings = _build_worker_stage_timings()
             if stage_timings:
                 payload["stage_timings"] = stage_timings

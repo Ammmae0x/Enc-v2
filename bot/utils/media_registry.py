@@ -3779,7 +3779,7 @@ def classify_media_error(
             "http_401",
         )
     if status == 403:
-        if any(k in low for k in _CHALLENGE_MARKERS) or _BOT_CHECK_RE.search(low):
+        if hint_clean == "http_403_challenge" or any(k in low for k in _CHALLENGE_MARKERS) or _BOT_CHECK_RE.search(low):
             return _result(
                 "js_wall",
                 "Protected by a JavaScript/anti-bot challenge (public non-JS links only).",
@@ -3797,19 +3797,19 @@ def classify_media_error(
                 "Age-verification restriction — use the source's permitted download or export.",
                 "http_403_age_verification",
             )
-        if _AUTH_SESSION_EXPIRED_RE.search(low):
+        if hint_clean == "http_403_session_expired" or _AUTH_SESSION_EXPIRED_RE.search(low):
             return _result(
                 "session_expired",
                 "Session or auth token expired (HTTP 403) — renew the authorized session or provide a public link.",
                 "http_403_session_expired",
             )
-        if "nosuchkey" in low:
+        if hint_clean == "http_403_nosuchkey" or "nosuchkey" in low:
             return _result(
                 "expired_or_404",
                 "Object key missing (HTTP 403 NoSuchKey) — verify the source link.",
                 "http_403_nosuchkey",
             )
-        if any(k in low for k in _EXPIRED_SIGNED_QUALIFIERS):
+        if hint_clean == "http_403_signed_url_expired" or any(k in low for k in _EXPIRED_SIGNED_QUALIFIERS):
             return _result(
                 "signed_url_expired",
                 "Signed media URL expired (HTTP 403) — refresh the link or re-extract.",

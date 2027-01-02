@@ -716,6 +716,9 @@ async def record_encode_history(
             hist["records"].append(
                 {
                     **(lineage or {}),
+                    # Keep the exact source identity alongside retained detail.
+                    # The separate bounded receipt ledger can evict it first.
+                    **({"file_unique_id": uid_str} if _exact_history_uid(uid_str) else {}),
                     **({"output_file_unique_id": output_uid} if output_uid else {}),
                     "name": str(name or "output"),
                     "input_bytes": in_b,
@@ -852,16 +855,22 @@ def lookup_seen_unique_id(file_unique_id: str) -> dict[str, Any] | None:
     entry = seen.get(uid)
     if isinstance(entry, dict):
         return dict(entry)
-    # The uploaded file has a different unique ID from its original input.
-    # Search only retained successful output records on an input-ledger miss.
-    # No extra persistent map, no changes to the existing recipe receipts.
+    # The bounded receipt ledger may be shorter than the retained details.
+    # A history-only match detects a duplicate, never a reusable receipt.
     for row in reversed(retained_history_records_snapshot()):
-        if completed_telegram_output_uid(row) == uid:
-            return {
-                "name": row.get("name") or "output",
-                "ts": row.get("timestamp", 0.0),
-                "size": row.get("output_bytes", 0),
-            }
+        if not is_completed_history_record(row):
+            continue
+        if _exact_history_uid(row.get("file_unique_id")) == uid:
+            size_key = "input_bytes"
+        elif _exact_history_uid(row.get("output_file_unique_id")) == uid:
+            size_key = "output_bytes"
+        else:
+            continue
+        return {
+            "name": row.get("name") or "output",
+            "ts": row.get("timestamp", 0.0),
+            "size": row.get(size_key, 0),
+        }
     return None
 
 
@@ -1188,14 +1197,24 @@ def is_completed_history_record(record: Any) -> bool:
     )
 
 
+def _exact_history_uid(uid: Any) -> str:
+    if isinstance(uid, str) and 0 < len(uid) <= 256 and uid == uid.strip():
+        return uid
+    return ""
+
+
+def completed_history_input_uid(record: Any) -> str:
+    """Return a retained exact input UID, without inventing a receipt."""
+    if not is_completed_history_record(record):
+        return ""
+    return _exact_history_uid(record.get("file_unique_id"))
+
+
 def completed_telegram_output_uid(record: Any) -> str:
     """Return only an exact, well-formed UID from a completed delivery record."""
     if not is_completed_history_record(record):
         return ""
-    uid = record.get("output_file_unique_id")
-    if isinstance(uid, str) and 0 < len(uid) <= 256 and uid == uid.strip():
-        return uid
-    return ""
+    return _exact_history_uid(record.get("output_file_unique_id"))
 
 
 def _encode_timing(record: dict[str, Any]) -> tuple[float, float] | None:

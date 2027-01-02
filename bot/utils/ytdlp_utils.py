@@ -224,12 +224,14 @@ def collect_existing_dedup_keys(
                 text = str(uid or "").strip()
                 if text:
                     keys.add(text)
-        from bot.utils.history_utils import completed_telegram_output_uid, is_completed_history_record
+        from bot.utils.history_utils import (
+            completed_history_input_uid, completed_telegram_output_uid, is_completed_history_record,
+        )
 
         for rec in history_records or ():
             if not is_completed_history_record(rec):
                 continue
-            uid = str(rec.get("file_unique_id") or "").strip()
+            uid = completed_history_input_uid(rec)
             if uid:
                 keys.add(uid)
             # The outgoing Telegram file has its own UID, distinct from the

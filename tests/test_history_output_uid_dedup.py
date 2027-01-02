@@ -129,3 +129,63 @@ def test_malformed_or_unsuccessful_output_is_not_dedup_evidence(monkeypatch, row
     monkeypatch.setattr(history_utils._bot, "encode_history", {"records": [row]})
     assert history_utils.lookup_seen_unique_id(str(row["output_file_unique_id"])) is None
     assert collect_existing_dedup_keys(history_records=[row], scope="history_only") == set()
+
+
+@pytest.mark.asyncio
+async def test_input_identity_survives_receipt_ledger_eviction_within_retained_history(monkeypatch):
+    from bot.utils.ytdlp_utils import collect_existing_dedup_keys
+
+    monkeypatch.setattr(history_utils._bot, "encode_history", {})
+    monkeypatch.setattr(history_utils, "MAX_SEEN_UNIQUE_IDS", 2)
+    monkeypatch.setattr(history_utils, "MAX_HISTORY_RECORDS", 4)
+    snapshots = []
+
+    async def saved(snap, store, **kwargs):
+        assert store == "history"
+        snapshots.append(snap)
+        return True
+
+    monkeypatch.setattr(history_utils, "save2db2", saved)
+    for i in range(5):
+        await history_utils.record_encode_history(
+            name=f"neutral-{i}.mkv", input_bytes=100 + i, output_bytes=50 + i,
+            elapsed_s=2, file_unique_id=f"input-{i}", output_file_unique_id=f"output-{i}",
+        )
+    persisted = snapshots[-1]
+    assert list(persisted["seen_unique_ids"]) == ["input-3", "input-4"]
+    assert len(persisted["records"]) == 4
+    # Simulate a restore using the actual persisted records and receipt map.
+    monkeypatch.setattr(history_utils._bot, "encode_history", persisted)
+    assert history_utils.lookup_seen_unique_id("input-1")["size"] == 101
+    assert history_utils.lookup_seen_unique_id("output-1")["size"] == 51
+    assert history_utils.lookup_seen_unique_id("input-0") is None
+    assert "input-1" in collect_existing_dedup_keys(
+        history_seen=persisted["seen_unique_ids"], history_records=persisted["records"], scope="history",
+    )
+    assert history_utils.lookup_exact_variant_receipt("input-1", "unknown") is None
+    await history_utils.clear_encode_history()
+    assert history_utils.lookup_seen_unique_id("input-1") is None
+
+
+@pytest.mark.parametrize("row", [
+    {"file_unique_id": "x", "status": "failed"},
+    {"file_unique_id": "x", "success": False},
+    {"file_unique_id": "x", "quarantined": True},
+    {"file_unique_id": " x "},
+    {"file_unique_id": "x" * 257},
+    {"file_unique_id": 42},
+])
+def test_retained_input_lookup_rejects_invalid_or_failed_rows(monkeypatch, row):
+    from bot.utils.ytdlp_utils import collect_existing_dedup_keys
+
+    monkeypatch.setattr(history_utils._bot, "encode_history", {"records": [row]})
+    assert history_utils.lookup_seen_unique_id(str(row["file_unique_id"])) is None
+    assert collect_existing_dedup_keys(history_records=[row], scope="history_only") == set()
+
+
+def test_retained_input_identity_is_not_a_dashboard_or_csv_projection():
+    from bot.web.api import HISTORY_KEYS
+    from bot.web.ops import HISTORY_CSV_COLUMNS
+
+    assert "file_unique_id" not in HISTORY_KEYS
+    assert "file_unique_id" not in HISTORY_CSV_COLUMNS

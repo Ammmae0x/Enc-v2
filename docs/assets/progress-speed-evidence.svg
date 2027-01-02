@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="360" viewBox="0 0 960 360" role="img" aria-labelledby="title desc">
+  <title id="title">ETA uses fresh speed evidence</title>
+  <desc id="desc">Controlled 100-second input fixture. Report one says 2x, report two reaches 30 seconds after 90 seconds elapsed but does not report speed. Previously the old 2x incorrectly estimated 35 seconds remaining; now average measured rate estimates 210 seconds.</desc>
+  <rect width="960" height="360" rx="16" fill="#101827"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="32" y="42" fill="#f1f5f9" font-size="24" font-weight="700">Encode ETA: fresh evidence only</text>
+    <text x="32" y="70" fill="#a9b9cf" font-size="15">Controlled progress stream · 100s input · 30s processed after 90s elapsed</text>
+    <rect x="32" y="92" width="434" height="222" rx="12" fill="#202b3c"/>
+    <rect x="494" y="92" width="434" height="222" rx="12" fill="#202b3c"/>
+    <text x="54" y="124" fill="#fca5a5" font-size="19" font-weight="700">BEFORE</text>
+    <text x="516" y="124" fill="#86efac" font-size="19" font-weight="700">AFTER</text>
+    <text x="54" y="162" fill="#f1f5f9" font-size="16">Missing speed → stale 2.00× reused</text>
+    <text x="516" y="162" fill="#f1f5f9" font-size="16">Missing speed → measured elapsed rate</text>
+    <text x="54" y="191" fill="#a9b9cf" font-size="15">70s remaining media ÷ 2.00</text>
+    <text x="516" y="191" fill="#a9b9cf" font-size="15">70s remaining media ÷ (30s / 90s)</text>
+    <text x="54" y="259" fill="#fca5a5" font-size="38" font-weight="700">35s ETA</text>
+    <text x="516" y="259" fill="#86efac" font-size="38" font-weight="700">210s ETA</text>
+    <text x="54" y="290" fill="#a9b9cf" font-size="15">Regression tests: 0 / 5 pass</text>
+    <text x="516" y="290" fill="#a9b9cf" font-size="15">Regression tests: 5 / 5 pass</text>
+    <text x="32" y="340" fill="#a9b9cf" font-size="14">Fallback is still an estimate, not a prediction guarantee. Same rule in Telegram and dashboard.</text>
+  </g>
+</svg>

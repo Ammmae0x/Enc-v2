@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="360" viewBox="0 0 960 360" role="img" aria-labelledby="title desc">
+  <title id="title">Failed-job recovery preserves receipts when timestamps are invalid</title>
+  <desc id="desc">Controlled two-record disk fixture. Before, invalid timestamp conversion prevents both records from loading. After, both records are retained, invalid timestamp is null. Sixteen regression cases: two passed before, sixteen after.</desc>
+  <rect width="960" height="360" rx="16" fill="#101827"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="32" y="42" fill="#f1f5f9" font-size="24" font-weight="700">Failed-job timestamp recovery</text>
+    <text x="32" y="70" fill="#a9b9cf" font-size="15">Offline regression fixture · 2 recoverable receipts · no production data</text>
+    <rect x="32" y="93" width="436" height="214" rx="12" fill="#202b3c"/>
+    <rect x="492" y="93" width="436" height="214" rx="12" fill="#202b3c"/>
+    <text x="54" y="124" fill="#fca5a5" font-size="18" font-weight="700">BEFORE</text>
+    <text x="514" y="124" fill="#86efac" font-size="18" font-weight="700">AFTER</text>
+    <text x="54" y="164" fill="#f1f5f9" font-size="16">Valid receipt + invalid timestamp</text>
+    <text x="514" y="164" fill="#f1f5f9" font-size="16">Valid receipt + invalid timestamp</text>
+    <text x="54" y="194" fill="#a9b9cf" font-size="15">float(value) raises → whole restore aborts</text>
+    <text x="514" y="194" fill="#a9b9cf" font-size="15">Invalid value → null; preserve both rows</text>
+    <text x="54" y="247" fill="#fca5a5" font-weight="700" font-size="32">0 / 2 restored</text>
+    <text x="514" y="247" fill="#86efac" font-weight="700" font-size="32">2 / 2 restored</text>
+    <text x="54" y="282" fill="#a9b9cf" font-size="15">Regression cases: 2 / 16 passed</text>
+    <text x="514" y="282" fill="#a9b9cf" font-size="15">Regression cases: 16 / 16 passed</text>
+    <text x="32" y="337" fill="#a9b9cf" font-size="14">Unknown time is not fabricated as a new failure; queue IDs and snapshots remain unchanged.</text>
+  </g>
+</svg>

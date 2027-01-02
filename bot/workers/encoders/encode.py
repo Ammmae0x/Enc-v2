@@ -1138,10 +1138,7 @@ class Encoder:
         return summary
 
     async def _progress_updater(self):
-        """Periodically update Telegram message with real FFmpeg progress."""
-        if not self.event and not self.log_msg:
-            return
-
+        """Record progress milestones and update any usable Telegram targets."""
         if self._progress_interval is not None:
             base_interval = float(self._progress_interval)
         elif self._total_duration and 0 < self._total_duration <= 30.0:
@@ -1173,13 +1170,17 @@ class Encoder:
                     from bot.utils.smart_ops import check_speed
                     check_speed(state.speed_str, (_bot.encode_history or {}).get("records", []))
 
-                if self.is_cancelled or (self.process and self.process.returncode is not None):
+                if self.is_cancelled or not self.process or self.process.returncode is not None:
                     break
 
-                if (event_failed or not self.event) and (log_failed or not self.log_msg):
-                    break
-
-                event_text, log_text = await asyncio.to_thread(self._format_progress_messages)
+                # Server-side progress logging must survive deleted or missing
+                # Telegram messages. Avoid formatting or RPC work without a target.
+                has_target = (
+                    (self.event and not event_failed)
+                    or (self.log_msg and not log_failed)
+                )
+                if has_target:
+                    event_text, log_text = await asyncio.to_thread(self._format_progress_messages)
 
                 # Progress may advance during both awaits. Read the position
                 # again so the milestone and ETA use the current speed.
@@ -1214,6 +1215,9 @@ class Encoder:
                     f"pct={pct_str} eta={eta_str} speed={state.speed_str or 'N/A'} "
                     f"fps={state.fps if state.fps is not None else 'N/A'}"
                 )
+
+                if not has_target:
+                    continue
 
                 now = time.time()
                 event_btn_sig = _buttons_signature(self._event_buttons)

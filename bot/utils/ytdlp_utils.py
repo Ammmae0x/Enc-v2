@@ -27,7 +27,10 @@ from urllib.parse import urlsplit
 from bot import LOGS
 from bot.config import _bot, conf
 from bot.utils import media_registry
-from bot.utils.download_errors import REPORTED_SOURCE_ACCESS_CATEGORIES, ReportedSourceAccessFailure
+from bot.utils.download_errors import (
+    REPORTED_SOURCE_ACCESS_CATEGORIES, ReportedSourceAccessFailure, ReportedSourceReviewFailure,
+    is_explicit_source_review_evidence,
+)
 from bot.utils.file_io import temporary_directory
 from bot.utils.media_profile import inspect_local_media
 from bot.web.intake import (
@@ -718,7 +721,7 @@ def _public_worker_error(
     elapsed_ms: float | None = None,
     retry_decision: str = "",
 ) -> RuntimeError:
-    """Carry a logged source-access denial without losing status/retry headers."""
+    """Carry logged typed source evidence without losing status/retry headers."""
     from bot.utils.download_errors import (
         sanitize_elapsed_ms,
         sanitize_exc_class,
@@ -727,13 +730,20 @@ def _public_worker_error(
         sanitize_stage,
     )
 
-    error_type = (
-        ReportedSourceAccessFailure
-        if classified["category"] in REPORTED_SOURCE_ACCESS_CATEGORIES
-        else RuntimeError
+    review = (
+        classified["category"] in ("failed", "unclassified", "source_review", "extractor_no_formats")
+        and is_explicit_source_review_evidence(classified.get("evidence_code"), error_box.get("http_status"))
     )
+    if classified["category"] in REPORTED_SOURCE_ACCESS_CATEGORIES:
+        error_type = ReportedSourceAccessFailure
+    elif review:
+        error_type = ReportedSourceReviewFailure
+    else:
+        error_type = RuntimeError
+    # Keep the classifier's fixed source-review summary; only genuinely
+    # unclassified failures receive the generic fallback text.
     error = error_type(
-        classified["summary"] if classified["category"] != "failed"
+        classified["summary"] if classified["category"] != "failed" or review
         else "yt-dlp failed to fetch media. Check the URL, access requirements, and available space."
     )
     error.error_category = classified["category"]

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="344" viewBox="0 0 980 344">
+ <rect width="980" height="344" fill="#f8fafc"/><text x="28" y="38" font-family="sans-serif" font-size="23" font-weight="700" fill="#172554">Keep precise source diagnosis; avoid duplicate stack traces</text>
+ <text x="28" y="66" font-family="sans-serif" font-size="14" fill="#475569">Four live redirect failures emitted a structured event plus a traceback; reproduced on neutral fixtures</text>
+ <rect x="28" y="92" width="924" height="55" rx="9" fill="#e0e7ff"/><text x="47" y="117" font-family="sans-serif" font-weight="700" font-size="16" fill="#3730a3">Worker: fixed category and evidence, no raw response details</text><text x="47" y="136" font-family="sans-serif" font-size="13" fill="#4338ca">Example: redirect_same_site_home · resolve / redirect_check · HTTP status unconfirmed</text>
+ <g font-family="sans-serif" font-size="14">
+  <rect x="28" y="167" width="450" height="108" rx="9" fill="#fff1f2" stroke="#fecdd3"/><text x="47" y="192" font-weight="700" fill="#9f1239">Before</text><text x="47" y="217" fill="#334155">Generic “failed to fetch media” replaced diagnosis.</text><text x="47" y="243" font-weight="700" fill="#9f1239">4/4 fixed summaries lost in fixture.</text>
+  <rect x="502" y="167" width="450" height="108" rx="9" fill="#ecfdf5" stroke="#a7f3d0"/><text x="521" y="192" font-weight="700" fill="#065f46">After</text><text x="521" y="217" fill="#334155">Fixed summary + durable evidence retained.</text><text x="521" y="243" font-weight="700" fill="#065f46">4/4 precise summaries; no duplicate traceback.</text>
+ </g><rect x="28" y="291" width="924" height="36" rx="7" fill="#dbeafe"/><text x="47" y="314" font-family="sans-serif" font-size="14" font-weight="700" fill="#1e40af">Unexpected or unclassified failures still log a traceback. No changes to status, retry, access or queue boundaries.</text>
+</svg>

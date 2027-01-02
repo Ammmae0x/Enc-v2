@@ -4,9 +4,11 @@ import math
 import re
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from bot.utils.file_io import file_io
 from typing import Any
 from urllib.parse import urlsplit
+
+from bot.utils.download_errors import is_explicit_source_review_evidence as _explicit_source_review_evidence
+from bot.utils.file_io import file_io
 
 
 def classify_failure_category(reason: str, err_type: str = "") -> tuple[str, bool]:
@@ -161,21 +163,6 @@ _CONFIRMED_GONE_EVIDENCE = frozenset(
 
 def _clean_http_status(value: Any) -> int | None:
     return value if type(value) is int and 100 <= value <= 599 else None
-
-
-# A fixed resolve-stage observation is not a transient network error. These
-# categories are produced by our classifier, never inferred from arbitrary text.
-_SOURCE_REVIEW_TERMINAL_EVIDENCE = frozenset({
-    "redirect_missing_target", "redirect_same_site_home", "redirect_missing_video_id",
-    "redirect_wrong_video_identity", "redirect_foreign_origin", "redirect_unqualified_target",
-    "redirect_noncanonical_route", "metadata_identity_mismatch", "source_removed_notice",
-    "metadata_missing", "json_layout_changed", "extractor_no_formats",
-})
-
-
-def _explicit_source_review_evidence(evidence_code, http_status=None):
-    return (_clean_http_status(http_status) is None
-            and str(evidence_code or "").strip().lower() in _SOURCE_REVIEW_TERMINAL_EVIDENCE)
 
 
 def recovery_category(

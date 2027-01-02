@@ -66,3 +66,48 @@ def test_deduplicate_only_already_reported_access_error(monkeypatch, typed):
     d.clean_download.assert_awaited_once()
     d.un_register.assert_called_once()
     assert facade.logger.await_count == int(not typed)
+
+
+@pytest.mark.parametrize("evidence", ["redirect_missing_target", "redirect_same_site_home",
+                                      "redirect_wrong_video_identity", "redirect_foreign_origin"])
+def test_worker_preserves_fixed_source_review_summary_and_suppresses_duplicate_trace(monkeypatch, evidence):
+    from bot.workers import downloaders
+
+    classified = media_registry.classify_media_error("Inspect neutral source", evidence_hint=evidence)
+    assert classified["category"] == "failed"
+    assert classified["evidence_code"] == evidence
+    error = ytdlp_utils._public_worker_error(classified, {"http_status": None, "phase": "redirect_check"}, stage="resolve")
+    # The diagnostic text is fixed by the classifier, not a raw redirect URL/body.
+    assert error.evidence_code == evidence and error.phase == "redirect_check"
+    assert str(error) == classified["summary"]
+    assert getattr(error, "http_status", None) is None
+    facade = SimpleNamespace(asyncio=asyncio, time=SimpleNamespace(time=lambda: 1),
+                             safe_join_under=lambda *args: "/neutral", logger=AsyncMock())
+    monkeypatch.setattr(downloaders, "download", facade, raising=False)
+    monkeypatch.setattr(cb, "with_mirrors", AsyncMock(side_effect=error))
+    path = Path(__file__).resolve().parents[1] / "bot/workers/downloaders/download_ytdlp.py"
+    spec = importlib.util.spec_from_file_location("bot.workers.downloaders._reported_review_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    d = module.YtDlp()
+    d.log_download, d.clean_download = AsyncMock(), AsyncMock()
+    d.un_register = Mock()
+    d.uri, d.yt_height, d.dl_folder = "https://example.test/video", 720, "/tmp"
+    d.dashboard_progress = SimpleNamespace(display_name="neutral")
+    d.download_error = None
+    assert asyncio.run(d.start2("neutral", None, None, None)) is None
+    assert d.download_error == classified["summary"]
+    assert d.download_error_meta["evidence_code"] == evidence
+    assert not d.host_cooldown_deferred
+    d.clean_download.assert_awaited_once()
+    d.un_register.assert_called_once()
+    facade.logger.assert_not_awaited()
+
+
+def test_unknown_public_worker_error_still_plain_and_trace_worthy():
+    from bot.utils.download_errors import ReportedSourceReviewFailure
+    classified = media_registry.classify_media_error("Unexpected failure")
+    error = ytdlp_utils._public_worker_error(classified, {"http_status": None})
+    assert type(error) is RuntimeError
+    assert not isinstance(error, ReportedSourceReviewFailure)
+    assert "yt-dlp failed to fetch media" in str(error)

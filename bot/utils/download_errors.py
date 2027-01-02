@@ -73,6 +73,21 @@ def clean_http_status(value: Any) -> int | None:
     return value if type(value) is int and 100 <= value <= 599 else None
 
 
+# Fixed, non-secret observations that warrant owner review, not another
+# unchanged download request. Shared by error reporting and retry policy.
+SOURCE_REVIEW_TERMINAL_EVIDENCE = frozenset({
+    "redirect_missing_target", "redirect_same_site_home", "redirect_missing_video_id",
+    "redirect_wrong_video_identity", "redirect_foreign_origin", "redirect_unqualified_target",
+    "redirect_noncanonical_route", "metadata_identity_mismatch", "source_removed_notice",
+    "metadata_missing", "json_layout_changed", "extractor_no_formats",
+})
+
+
+def is_explicit_source_review_evidence(evidence_code, http_status=None) -> bool:
+    return (clean_http_status(http_status) is None
+            and str(evidence_code or "").strip().lower() in SOURCE_REVIEW_TERMINAL_EVIDENCE)
+
+
 _LEGACY_GONE_SUMMARY = "link expired, deleted, or not found (404/410)."
 _ORIGIN_ID_RE = re.compile(r"origin:(?:[0-9a-f]{12}|unknown)", re.ASCII)
 
@@ -299,6 +314,10 @@ def canonical_diagnostic_code(category: str | None) -> str:
 
 class ReportedSourceAccessFailure(RuntimeError):
     """A public worker source-access denial already logged with a fixed category."""
+
+
+class ReportedSourceReviewFailure(RuntimeError):
+    """A definite public-source review observation already logged with fixed evidence."""
 
 
 def canonical_origin_from_record(record: dict[str, Any]) -> str:

@@ -43,7 +43,11 @@ async def probe_url(data):
                 order=order,
             )
         except (ValueError, RuntimeError) as exc:
-            classified = media_registry.classify_media_error(str(exc))
+            raw_status = getattr(exc, "http_status", None)
+            if type(raw_status) is not int:
+                raw_status = getattr(exc, "status", None)
+            http_status = raw_status if type(raw_status) is int and 100 <= raw_status <= 599 else None
+            classified = media_registry.classify_media_error(str(exc), http_status=http_status)
             raise facade.APIError(classified["summary"], 400) from exc
         seen_ids, hist_records = facade._history_dedup_inputs()
         async with facade.queue_lock:

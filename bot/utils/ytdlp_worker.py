@@ -1493,7 +1493,7 @@ def _download_ranged_http(
                 fatal_error[0] = exc
         abort_event.set()
 
-    fd = os.open(tmp_path, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(tmp_path, os.O_RDWR | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
     succeeded = False
     try:
         def _worker():
@@ -1519,9 +1519,8 @@ def _download_ranged_http(
                     try:
                         resp = ydl.urlopen(Request(final_url, headers=hdrs))
                         if getattr(resp, "status", None) in (429, 503):
-                            ra = resp.headers.get("Retry-After")
-                            if ra and str(ra).strip().isdigit():
-                                val = float(ra)
+                            val = _parse_retry_after_header(getattr(resp, "headers", None))
+                            if val is not None:
                                 with state_lock:
                                     retry_after[0] = val if retry_after[0] is None else max(retry_after[0], val)
                             throttled_event.set()
@@ -1603,15 +1602,15 @@ def _download_ranged_http(
                         return
                     except YdlHTTPError as err:
                         err_resp = getattr(err, "response", None)
-                        ra = None
+                        err_hdrs = None
                         if err_resp is not None:
-                            ra = err_resp.headers.get("Retry-After") if hasattr(err_resp, "headers") else None
+                            err_hdrs = getattr(err_resp, "headers", None)
                             with contextlib.suppress(OSError, ValueError):
                                 err_resp.close()
                         status = getattr(err, "status", None)
                         if status in (429, 503):
-                            if ra and str(ra).strip().isdigit():
-                                val = float(ra)
+                            val = _parse_retry_after_header(err_hdrs)
+                            if val is not None:
                                 with state_lock:
                                     retry_after[0] = val if retry_after[0] is None else max(retry_after[0], val)
                             throttled_event.set()
@@ -1973,6 +1972,11 @@ def _make_guarded_cls(
                     "height": eff_height,
                 }
             else:
+                ext_id = _sanitize_extractor_id(
+                    info.get("extractor") or info.get("extractor_key") or ""
+                )
+                if ext_id:
+                    _worker_telemetry["extractor"] = ext_id
                 self.recorded_meta = {
                     "id": str(info.get("id") or ""),
                     "extractor": str(
@@ -1987,9 +1991,53 @@ def _make_guarded_cls(
                 }
                 if source_cover:
                     self.recorded_meta["source_cover_urls"] = _source_cover_urls(info)
+            if _worker_telemetry.get("resolve_done_ts") is None:
+                _worker_telemetry["resolve_done_ts"] = time.monotonic()
             return super().process_info(info)
 
     return GuardedDL
+
+
+_WORKER_EXTRACTOR_PREFIX_RE = re.compile(
+    r"^\s*(?:error:\s*)?\[([a-z0-9:._-]{1,48})\]\s+",
+    re.IGNORECASE,
+)
+_worker_telemetry: dict = {
+    "dl_start_ts": None,
+    "resolve_done_ts": None,
+    "dl_end_ts": None,
+    "extractor": "",
+    "last_error": "",
+}
+
+
+def _sanitize_extractor_id(raw):
+    text = str(raw or "").strip().lower()
+    if not text or "://" in text or "?" in text or "&" in text or "/" in text or "@" in text:
+        return ""
+    cleaned = re.sub(r"[^a-z0-9:._-]+", "_", text).strip("_")
+    return cleaned[:48]
+
+
+def _extract_error_extractor_id(text):
+    match = _WORKER_EXTRACTOR_PREFIX_RE.match(str(text or ""))
+    return _sanitize_extractor_id(match.group(1)) if match else ""
+
+
+def _build_worker_stage_timings():
+    start_ts = _worker_telemetry.get("dl_start_ts")
+    if start_ts is None:
+        return {}
+    resolve_ts = _worker_telemetry.get("resolve_done_ts")
+    end_ts = _worker_telemetry.get("dl_end_ts") or time.monotonic()
+    timings = {}
+    if resolve_ts is not None and resolve_ts >= start_ts:
+        timings["resolve_ms"] = round((resolve_ts - start_ts) * 1000.0, 1)
+        if end_ts >= resolve_ts:
+            timings["download_ms"] = round((end_ts - resolve_ts) * 1000.0, 1)
+    elif end_ts >= start_ts:
+        timings["download_ms"] = round((end_ts - start_ts) * 1000.0, 1)
+    return timings
 
 
 def _base_ydl_opts(config, *, authorized_mode=False):
@@ -2534,6 +2582,7 @@ def _run_download(GuardedDL, config, *, auth_guard=None):
         ydl._range_threshold_bytes = range_thresh
         ydl._range_reserve = reserve
         ydl._range_buffer_size = opts["buffersize"]
+        _worker_telemetry["dl_start_ts"] = time.monotonic()
         try:
             code = ydl.download([target_url])
         except (UnsupportedError, DownloadError) as dl_exc:
@@ -2554,21 +2603,47 @@ def _run_download(GuardedDL, config, *, auth_guard=None):
                     ydl_p._range_threshold_bytes = range_thresh
                     ydl_p._range_reserve = reserve
                     ydl_p._range_buffer_size = portrait_opts["buffersize"]
-                    code = ydl_p.download([target_url])
+                    try:
+                        code = ydl_p.download([target_url])
+                    except (UnsupportedError, DownloadError):
+                        if not authorized_mode and err_logger.last_error:
+                            _worker_telemetry["last_error"] = err_logger.last_error
+                        _worker_telemetry["dl_end_ts"] = time.monotonic()
+                        raise
                     ydl = ydl_p
             elif authorized_mode:
+                _worker_telemetry["dl_end_ts"] = time.monotonic()
                 raise
             else:
                 fallback_info = _try_generic_kvs_fallback(ydl, target_url, trigger_exc=dl_exc)
                 if fallback_info is None:
+                    if err_logger.last_error:
+                        _worker_telemetry["last_error"] = err_logger.last_error
+                    _worker_telemetry["dl_end_ts"] = time.monotonic()
                     raise
-                ydl.process_ie_result(fallback_info, download=True)
+                try:
+                    ydl.process_ie_result(fallback_info, download=True)
+                except (UnsupportedError, DownloadError):
+                    if err_logger.last_error:
+                        _worker_telemetry["last_error"] = err_logger.last_error
+                    _worker_telemetry["dl_end_ts"] = time.monotonic()
+                    raise
                 code = 0
+        _worker_telemetry["dl_end_ts"] = time.monotonic()
         if code:
-            emit_event(
-                "error",
-                {"code": "failed", "message": "failed" if authorized_mode else f"yt-dlp exited with status {code}"},
-            )
+            err_payload = {
+                "code": "failed",
+                "message": "failed" if authorized_mode else f"yt-dlp exited with status {code}",
+            }
+            if not authorized_mode:
+                if err_logger.last_error:
+                    err_payload["detail"] = err_logger.last_error
+                if _worker_telemetry.get("extractor"):
+                    err_payload["extractor"] = _worker_telemetry["extractor"]
+            stage_timings = _build_worker_stage_timings()
+            if stage_timings:
+                err_payload["stage_timings"] = stage_timings
+            emit_event("error", err_payload)
             sys.exit(1)
         recorded_meta = ydl.recorded_meta
         recorded_formats = ydl.recorded_formats
@@ -2642,7 +2717,11 @@ def _run_download(GuardedDL, config, *, auth_guard=None):
         return 3
 
     files.sort(key=_stream_order)
-    emit_event("result", {"files": files, "download_mode": dl_mode, **recorded_meta})
+    res_payload = {"files": files, "download_mode": dl_mode, **recorded_meta}
+    stage_timings = _build_worker_stage_timings()
+    if stage_timings:
+        res_payload["stage_timings"] = stage_timings
+    emit_event("result", res_payload)
 
 
 def _append_extra_sys_path(paths):
@@ -2668,6 +2747,15 @@ def _append_extra_sys_path(paths):
 def main():
     global _active_auth_guard
     authorized_mode = False
+    _worker_telemetry.update(
+        {
+            "dl_start_ts": None,
+            "resolve_done_ts": None,
+            "dl_end_ts": None,
+            "extractor": "",
+            "last_error": "",
+        }
+    )
     try:
         config = json.loads(sys.stdin.readline())
         raw_auth = config.pop("authorized_source_profile", None)
@@ -2830,8 +2918,21 @@ def main():
             if found_ra is not None:
                 payload["retry_after"] = found_ra
             detail = _sanitize_detail(msg, max_len=300)
+            captured_detail = str(_worker_telemetry.get("last_error") or "").strip()
+            if captured_detail and (not detail or (len(detail) < 40 and detail.lower() not in captured_detail.lower())):
+                detail = captured_detail
             if detail:
                 payload["detail"] = detail
+            ext_label = (
+                _worker_telemetry.get("extractor")
+                or _extract_error_extractor_id(detail)
+                or _extract_error_extractor_id(msg)
+            )
+            if ext_label:
+                payload["extractor"] = ext_label
+            stage_timings = _build_worker_stage_timings()
+            if stage_timings:
+                payload["stage_timings"] = stage_timings
             emit_event("error", payload)
             sys.exit(1)
         except PermissionError as exc:

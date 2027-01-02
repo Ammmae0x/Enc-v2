@@ -746,6 +746,10 @@ def _record_failed_job(
     *,
     job_val: Any = None,
     err_type: str = "ERROR",
+    error_category: str | None = None,
+    http_status: int | None = None,
+    extractor: str | None = None,
+    ytdlp_version: str | None = None,
     notices=(),
     _callbacks=None,
 ) -> dict | None:
@@ -799,16 +803,27 @@ def _record_failed_job(
     recovery = recovery_category(reason, err_type)
     if recovery in ("permanent_source_gone", "auth_or_policy"):
         is_trans = False
+    clean_status = http_status if type(http_status) is int and 100 <= http_status <= 599 else None
+    clean_ext = ""
+    if isinstance(extractor, str):
+        cand_ext = extractor.strip().lower()
+        if cand_ext and "://" not in cand_ext and "?" not in cand_ext and "/" not in cand_ext:
+            clean_ext = cand_ext[:48]
     media_cat = ""
-    ytdlp_ver = ""
+    ytdlp_ver = str(ytdlp_version or "").strip()[:32]
     if str(err_type or "").upper() == "DOWNLOAD":
-        media_cat = classify_media_error(str(reason or ""))["category"]
-        try:
-            import yt_dlp.version
+        explicit_cat = str(error_category or "").strip().lower()
+        if explicit_cat and explicit_cat != "failed" and "://" not in explicit_cat and "?" not in explicit_cat:
+            media_cat = explicit_cat[:48]
+        else:
+            media_cat = classify_media_error(str(reason or ""), http_status=clean_status)["category"]
+        if not ytdlp_ver:
+            try:
+                import yt_dlp.version
 
-            ytdlp_ver = str(yt_dlp.version.__version__)
-        except Exception:
-            ytdlp_ver = ""
+                ytdlp_ver = str(yt_dlp.version.__version__)
+            except Exception:
+                ytdlp_ver = ""
     failure = {
         "queue_id": queue_id,
         "name": str(name or "unknown"),
@@ -824,6 +839,10 @@ def _record_failed_job(
     }
     if media_cat:
         failure["error_category"] = media_cat
+    if clean_status is not None:
+        failure["http_status"] = clean_status
+    if clean_ext:
+        failure["extractor"] = clean_ext
     if ytdlp_ver:
         failure["ytdlp_version"] = ytdlp_ver
     origin = canonical_origin_from_record(failure)

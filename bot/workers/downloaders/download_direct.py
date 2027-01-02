@@ -27,6 +27,40 @@ def _valid_content_range(value, start, end, total):
     ))
 
 
+class _DirectStatusError(RuntimeError):
+    """Sanitized HTTP status error without raw URL/query leakage."""
+
+    def __init__(self, status: int, message: str = "", headers=None) -> None:
+        clean_msg = re.sub(r"https?://\S+", "[redacted-url]", str(message or "")).strip()
+        super().__init__(f"HTTP Error {status}: {clean_msg}" if clean_msg else f"HTTP Error {status}")
+        self.status = status
+        self.http_status = status
+        if headers is not None:
+            self.headers = headers
+
+
+def _extract_http_status(exc: BaseException) -> int | None:
+    raw = getattr(exc, "http_status", None)
+    if type(raw) is not int:
+        raw = getattr(exc, "status", None)
+    return raw if type(raw) is int and 100 <= raw <= 599 else None
+
+
+def _sanitize_direct_error(exc: Exception) -> Exception:
+    status = _extract_http_status(exc)
+    text = str(exc or "")
+    low = text.lower()
+    if status is not None and ("url=" in low or "http://" in low or "https://" in low):
+        raw_hdrs = getattr(exc, "headers", None)
+        safe_hdrs = None
+        if raw_hdrs is not None and hasattr(raw_hdrs, "get"):
+            ra = raw_hdrs.get("Retry-After") or raw_hdrs.get("retry-after")
+            if ra not in (None, ""):
+                safe_hdrs = {"Retry-After": str(ra).strip()[:64]}
+        return _DirectStatusError(status, getattr(exc, "message", "") or "", headers=safe_hdrs)
+    return exc
+
+
 class DirectHTTP:
     def _ensure_not_auth_restricted(self):
         from bot.utils.source_session_manager import (
@@ -111,6 +145,10 @@ class DirectHTTP:
             if ct.startswith("image/"):
                 raise RuntimeError(
                     "Server returned an image or non-video payload instead of a playable video"
+                )
+            if ct in ("application/json", "text/plain", "text/xml", "application/xml") or ct.endswith("+json"):
+                raise RuntimeError(
+                    "Server returned a JSON/text error payload instead of a playable video"
                 )
 
         def _reject_non_video_magic(head: bytes) -> None:
@@ -455,6 +493,19 @@ class DirectHTTP:
                     async with session.get(
                         resume_url, headers=r_hdrs_req, timeout=timeout, allow_redirects=False
                     ) as r_resp:
+                        if r_resp.status in (401, 403, 404, 410, 429, 503):
+                            r_hdrs_e = getattr(r_resp, "headers", None) or {}
+                            ra_e = r_hdrs_e.get("Retry-After") or r_hdrs_e.get("retry-after")
+                            safe_hdrs = (
+                                {"Retry-After": str(ra_e).strip()[:64]}
+                                if ra_e not in (None, "")
+                                else None
+                            )
+                            raise _DirectStatusError(
+                                r_resp.status,
+                                getattr(r_resp, "reason", "") or "",
+                                headers=safe_hdrs,
+                            )
                         if r_resp.status != 206:
                             return None
                         r_hdrs = getattr(r_resp, "headers", None) or {}
@@ -684,14 +735,19 @@ class DirectHTTP:
                     speed_mbs=speed_mbs,
                     size_mb=size_mb,
                     mode=dl_mode,
+                    extractor="direct",
+                    http_status=200,
+                    stage="complete",
+                    duration_ms=elapsed * 1000.0,
+                    session_state="public",
                 )
                 facade.LOGS.info(
-                    "[http] download ok host=%s mode=%s size_mb=%.2f speed_mbs=%.2f duration_s=%.2f",
+                    "[http] download ok host=%s extractor=direct mode=%s size_mb=%.2f speed_mbs=%.2f duration_ms=%.0f",
                     dl_host,
                     dl_mode,
                     size_mb,
                     speed_mbs,
-                    elapsed,
+                    elapsed * 1000.0,
                 )
                 return SimpleNamespace(
                     is_complete=True,
@@ -702,18 +758,26 @@ class DirectHTTP:
                 )
             raise RuntimeError("Too many redirects")
         except BaseException as exc:
+            out_exc = exc
             if not isinstance(exc, facade.asyncio.CancelledError) and isinstance(exc, Exception):
+                out_exc = _sanitize_direct_error(exc)
                 try:
                     from bot.utils.host_telemetry import record_download_event
 
+                    err_status = _extract_http_status(out_exc)
                     err_info = media_registry.classify_media_error(
-                        str(exc), http_status=getattr(exc, "status", None)
+                        str(out_exc), http_status=err_status
                     )
                     record_download_event(
                         (urlsplit(current_url).hostname or "").lower(),
                         ok=False,
                         mode="direct-http",
                         error_category=err_info.get("category", "failed"),
+                        extractor="direct",
+                        http_status=err_status,
+                        stage="download",
+                        duration_ms=max(0.0, (facade.time.monotonic() - t0) * 1000.0),
+                        session_state="public",
                     )
                 except Exception:
                     pass
@@ -721,4 +785,6 @@ class DirectHTTP:
                 await facade.file_io(facade.os.remove, tmp_path)
             except OSError:
                 pass
+            if out_exc is not exc:
+                raise out_exc from None
             raise

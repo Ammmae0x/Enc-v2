@@ -735,6 +735,13 @@ async def acquire(ctx: tc.TranscodeJob):
                         if await tc.schedule_retry(ctx.queue_id, reason, scope=scope, **retry_kwargs):
                             ctx.keep_job_map = True
                             return
+                    dl_meta = getattr(ctx.download, "download_error_meta", None)
+                    fail_meta_kw = {}
+                    if isinstance(dl_meta, dict):
+                        for key in ("error_category", "http_status", "extractor", "ytdlp_version"):
+                            val = dl_meta.get(key)
+                            if val not in (None, ""):
+                                fail_meta_kw[key] = val
                     await tc.record_failure(
                         ctx.queue_id,
                         ctx.name,
@@ -742,6 +749,7 @@ async def acquire(ctx: tc.TranscodeJob):
                         job_val=ctx.job_val,
                         timeline_job_id=ctx._id,
                         err_type="DOWNLOAD",
+                        **fail_meta_kw,
                     )
                     tc._record_quiet_job_outcome(ok=False, queue_id=ctx.queue_id, batch=ctx.is_batch, name=ctx.name)
                 await tc.retire_job(ctx)

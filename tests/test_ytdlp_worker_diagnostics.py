@@ -205,9 +205,12 @@ def test_worker_nonzero_download_retcode_emits_error(monkeypatch):
     with pytest.raises(SystemExit) as exc_info:
         worker._run_download(FailingYDL, {"url": TEST_URL, "height": "best"})
     assert exc_info.value.code == 1
-    assert events == [
-        ("error", {"code": "failed", "message": "yt-dlp exited with status 2"}),
-    ]
+    assert len(events) == 1
+    ev_type, ev_payload = events[0]
+    assert ev_type == "error"
+    assert ev_payload["code"] == "failed"
+    assert ev_payload["message"] == "yt-dlp exited with status 2"
+    assert ev_payload["stage_timings"]["download_ms"] >= 0.0
 
 
 def test_worker_main_download_error_attaches_sanitized_detail(monkeypatch):

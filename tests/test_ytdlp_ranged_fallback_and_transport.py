@@ -349,3 +349,78 @@ def test_pooled_zero_length_reads_do_not_discard_real_response(method):
         conn.close()
         pool.close_all()
         _stop_srv(srv, thr)
+
+
+@pytest.mark.parametrize("case", ["missing_strong", "missing_lm", "weak_lm_changed", "strong_ok", "weak_lm_ok", "unversioned"])
+def test_range_representation_witness_must_remain_present(monkeypatch, tmp_path, case):
+    import re
+
+    yt_dlp = pytest.importorskip("yt_dlp")
+    monkeypatch.setattr(ytdlp_worker, "authorize", lambda _u: None)
+    original = _SYNTHETIC_MP4
+    changed = original[:32] + b"\x99" * (len(original) - 32)
+    modified = "Mon, 01 Jan 2024 00:00:00 GMT"
+    newer = "Mon, 01 Jan 2024 01:00:00 GMT"
+    probe_headers = {
+        "missing_strong": {"ETag": '"v1"'},
+        "strong_ok": {"ETag": '"v1"'},
+        "missing_lm": {"Last-Modified": modified},
+        "weak_lm_changed": {"ETag": 'W/"v1"', "Last-Modified": modified},
+        "weak_lm_ok": {"ETag": 'W/"v1"', "Last-Modified": modified},
+        "unversioned": {},
+    }[case]
+    slice_headers = {
+        "missing_strong": {},
+        "missing_lm": {},
+        "weak_lm_changed": {"ETag": 'W/"v1"', "Last-Modified": newer},
+        "strong_ok": {"ETag": '"v1"'},
+        "weak_lm_ok": {"ETag": 'W/"v1"', "Last-Modified": modified},
+        "unversioned": {},
+    }[case]
+    invalid = case in ("missing_strong", "missing_lm", "weak_lm_changed")
+    hit_if_range = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            value = self.headers.get("Range")
+            m = re.fullmatch(r"bytes=(\d+)-(\d+)", value or "")
+            assert m
+            start, end = map(int, m.groups())
+            is_probe = (start, end) == (0, 0)
+            if not is_probe:
+                hit_if_range.append(self.headers.get("If-Range"))
+            headers = probe_headers if is_probe else slice_headers
+            body = (changed if invalid and start > 0 else original)[start:end + 1]
+            self.send_response(206)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(original)}")
+            self.send_header("Content-Length", str(len(body)))
+            for key, val in headers.items():
+                self.send_header(key, val)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    srv, port, thr = _start_srv(Handler)
+    try:
+        with _make_guarded_dl(yt_dlp) as ydl:
+            output = tmp_path / "witness.mp4"
+            result = ytdlp_worker._download_ranged_http(
+                ydl, str(output),
+                {"url": f"http://127.0.0.1:{port}/witness.mp4", "http_headers": {}},
+                range_connections=2, threshold_bytes=1024, buffer_size=1024,
+                reserve=0, chunk_size=1024,
+            )
+            assert hit_if_range
+            if invalid:
+                assert result is None
+                assert not output.exists()
+                assert not (tmp_path / "witness.mp4.part").exists()
+                assert ydl._last_ranged_rejected is True
+            else:
+                assert result == (True, True)
+                assert output.read_bytes() == original
+    finally:
+        _stop_srv(srv, thr)

@@ -1719,7 +1719,8 @@ def _download_ranged_http(
             return None
         probe_etag = str(probe.headers.get("ETag") or "").strip()
         probe_lm = str(probe.headers.get("Last-Modified") or "").strip()
-        if_range = probe_etag if (probe_etag and not probe_etag.startswith("W/")) else probe_lm
+        strong_probe_etag = bool(probe_etag and not probe_etag.startswith("W/"))
+        if_range = probe_etag if strong_probe_etag else probe_lm
         parsed_range = _parse_content_range_total(probe.headers.get("Content-Range"))
         if parsed_range is None:
             return None
@@ -1840,8 +1841,14 @@ def _download_ranged_http(
                         slice_lm = str(resp.headers.get("Last-Modified") or "").strip()
                         if (
                             (slice_ce and slice_ce != "identity")
+                            # A server can return 206 even when it ignores If-Range.
+                            # If the probe supplied the chosen validator, every
+                            # slice must independently echo it before assembly.
+                            or (strong_probe_etag and slice_etag != probe_etag)
+                            or (not strong_probe_etag and probe_lm and slice_lm != probe_lm)
+                            # Weak tags cannot prove byte equality but an explicit
+                            # discrepancy still rejects the split download.
                             or (probe_etag and slice_etag and slice_etag != probe_etag)
-                            or (not probe_etag and probe_lm and slice_lm and slice_lm != probe_lm)
                         ):
                             rejected_event.set()
                             fallback_event.set()

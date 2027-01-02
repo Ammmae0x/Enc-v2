@@ -135,9 +135,13 @@ class FFmpegProgressState:
         if previous is None or size < previous[0] or seconds < previous[1]:
             self._size_baseline = sample
             self._size_anchor = None
-        elif seconds > previous[1]:
-            if size > previous[0]:
+        else:
+            if seconds > previous[1] and size > previous[0]:
                 self._size_anchor = sample
+            # A mux flush may change bytes while the reported media clock
+            # stays fixed. Record that pair as the latest baseline without
+            # moving the estimate. Otherwise the next clock-only advance
+            # would look like fresh byte growth even on a mux plateau.
             self._size_baseline = sample
 
     def estimated_output_bytes(self, duration: float | None) -> int | None:

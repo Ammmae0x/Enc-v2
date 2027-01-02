@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 420" role="img" aria-labelledby="title desc">
+<title id="title">Final size estimate on a repeated FFmpeg clock</title>
+<desc id="desc">Measured controlled progress parser replay. At ten seconds FFmpeg reports two then three MiB with the same clock. At twenty seconds it still reports three MiB. Old estimator falls from six to four and a half MiB; corrected estimate stays six until clock and bytes actually advance together.</desc>
+<rect width="900" height="420" rx="14" fill="#f5f7fb"/>
+<g font-family="system-ui,sans-serif" fill="#192b45">
+ <text x="28" y="38" font-size="23" font-weight="700">Final-size prediction: flush versus real growth</text>
+ <text x="28" y="63" font-size="14" fill="#526781">30 s encoding · controlled FFmpeg progress reports · MiB</text>
+ <rect x="28" y="80" width="844" height="258" rx="10" fill="#fff" stroke="#d6dfeb"/>
+ <g stroke="#e3e9f0" stroke-width="1">
+  <path d="M105 110H830 M105 150H830 M105 190H830 M105 230H830 M105 270H830"/>
+ </g>
+ <g font-size="12" text-anchor="end" fill="#5d6c83">
+  <text x="90" y="114">6</text><text x="90" y="154">5</text><text x="90" y="194">4</text><text x="90" y="234">3</text><text x="90" y="274">2</text>
+ </g>
+ <text x="42" y="98" font-size="12" fill="#5d6c83">MiB</text>
+ <path d="M145 270L355 230L565 230L775 190" stroke="#6b7a92" stroke-width="3" stroke-dasharray="5 5" fill="none"/>
+ <path d="M145 110L355 110L565 170L775 150" stroke="#d35542" stroke-width="4" fill="none" stroke-linejoin="round"/>
+ <path d="M145 110L355 110L565 110L775 150" stroke="#16865c" stroke-width="4" fill="none" stroke-linejoin="round"/>
+ <g fill="#16865c"><circle cx="145" cy="110" r="5"/><circle cx="355" cy="110" r="5"/><circle cx="565" cy="110" r="5"/><circle cx="775" cy="150" r="5"/></g>
+ <circle cx="565" cy="170" r="6" fill="#d35542"/>
+ <text x="580" y="104" font-size="14" font-weight="700" fill="#16865c">6.0</text>
+ <text x="580" y="175" font-size="14" font-weight="700" fill="#d35542">4.5 (−25%)</text>
+ <g font-size="13" text-anchor="middle">
+  <text x="145" y="298">10 s</text><text x="355" y="298">10 s</text><text x="565" y="298">20 s</text><text x="775" y="298">24 s</text>
+  <text x="145" y="320" fill="#526781">2 MiB</text><text x="355" y="320" fill="#526781">3 MiB · flush</text><text x="565" y="320" fill="#526781">3 MiB · plateau</text><text x="775" y="320" fill="#526781">4 MiB · growth</text>
+ </g>
+ <g font-size="14"><path d="M45 360h25" stroke="#16865c" stroke-width="4"/><text x="78" y="365">Corrected projection</text><path d="M285 360h25" stroke="#d35542" stroke-width="4"/><text x="318" y="365">Previous projection</text><path d="M530 360h25" stroke="#6b7a92" stroke-dasharray="5 5" stroke-width="3"/><text x="563" y="365">Measured output bytes</text></g>
+ <text x="28" y="396" font-size="13" fill="#526781">The fix preserves the last growth-qualified estimate until both measurements advance; not a live encode benchmark.</text>
+</g>
+</svg>

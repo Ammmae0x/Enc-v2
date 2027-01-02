@@ -566,7 +566,8 @@ class GofileIE(_BoundedResponseMixin, InfoExtractor):
                 expected=True,
             ) from exc
 
-        token = str((resp or {}).get("data", {}).get("token") or "").strip()
+        data = resp.get("data") if isinstance(resp, dict) else None
+        token = str(data.get("token") or "").strip() if isinstance(data, dict) else ""
         if not token:
             raise ExtractorError("Gofile did not return an account token", expected=True)
         with _gofile_lock:
@@ -932,7 +933,7 @@ class FilesterIE(_BoundedResponseMixin, InfoExtractor):
             raise ExtractorError("Filester link does not contain a video file", expected=True)
 
         server = str(token_data.get("server") or "").strip().rstrip("/")
-        if not server.startswith("https://"):
+        if not server.lower().startswith("https://"):
             server = _FILES_CDN_FALLBACKS[0]
         file_id = urllib.parse.quote(str(token_data["file"]).lstrip("/"), safe="/-._")
         token_q = urllib.parse.quote(str(token_data["token"]), safe="")
@@ -1070,8 +1071,10 @@ class BunkrIE(_BoundedResponseMixin, InfoExtractor):
                 "Referer": f"https://{host}/",
             },
         )
-        token = str((signed or {}).get("token") or "").strip()
-        ex = str((signed or {}).get("ex") or "").strip()
+        if not isinstance(signed, dict):
+            raise ExtractorError("Bunkr sign endpoint returned incomplete token", expected=True)
+        token = str(signed.get("token") or "").strip()
+        ex = str(signed.get("ex") or "").strip()
         if not token or not ex:
             raise ExtractorError("Bunkr sign endpoint returned incomplete token", expected=True)
         return _append_query_params(js_cdn, {"token": token, "ex": ex})

@@ -2446,10 +2446,33 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
         except Exception:
             pass
 
-    if getattr(tc._bot, "bloat_guard", getattr(tc.conf, "BLOAT_GUARD", False)) and not (
+    from bot.workers.uploaders.receipts import has_receipt_state
+
+    # A matching post-encode checkpoint and receipt must reach delivery
+    # settlement, even if the size policy changed since the first attempt.
+    # Refusing it here would retire the row and destroy the receipt's output.
+    resumed_artifact = bool(
+        ctx.resume.stage in ctx.post_encode_stages
+        and ctx.resume.output
+        and tc.os.path.abspath(ctx.resume.output) == tc.os.path.abspath(ctx.out)
+    )
+    checkpoint_source_unavailable = resumed_artifact and (ctx._ckpt or {}).get("dl_missing") is True
+    saved_size = (ctx._ckpt or {}).get("dl_size") if checkpoint_source_unavailable else None
+    saved_size = saved_size if type(saved_size) is int and saved_size > 0 else 0
+    receipt_bound = resumed_artifact and (
+        ctx.resume.delivered
+        or has_receipt_state(ctx._qmeta_job)
+        or has_receipt_state(tc._bot.queue_meta.get(ctx.queue_id))
+    )
+    if not receipt_bound and getattr(tc._bot, "bloat_guard", getattr(tc.conf, "BLOAT_GUARD", False)) and not (
         ctx.kept_original_path and ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)
     ):
-        _in_b = await tc.asyncio.to_thread(tc.size_of, ctx.dl) if await tc.asyncio.to_thread(tc.file_exists, ctx.dl) else 0
+        # dl_missing means the source is missing OR no longer matches its
+        # saved stat. Never measure a replacement file as the original.
+        if checkpoint_source_unavailable:
+            _in_b = saved_size
+        else:
+            _in_b = await tc.asyncio.to_thread(tc.size_of, ctx.dl) if await tc.asyncio.to_thread(tc.file_exists, ctx.dl) else 0
         _out_b = await tc.asyncio.to_thread(tc.size_of, ctx.out) if await tc.asyncio.to_thread(tc.file_exists, ctx.out) else 0
         _max_ratio = float(
             getattr(tc._bot, "max_output_ratio", getattr(tc.conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98
@@ -2542,7 +2565,11 @@ async def _run_encode(ctx: tc.TranscodeJob, invalid_output, invalid_final, scrat
             return
 
     ctx.sut = tc.time.time()
-    _sg_in_b = await tc.asyncio.to_thread(tc.size_of, ctx.dl) if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
+    _sg_in_b = saved_size if checkpoint_source_unavailable else (
+        await tc.asyncio.to_thread(tc.size_of, ctx.dl)
+        if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl))
+        else int((ctx._ckpt or {}).get("dl_size") or 0)
+    )
     _sg_out_b = await tc.asyncio.to_thread(tc.size_of, ctx.out) if (ctx.out and await tc.asyncio.to_thread(tc.file_exists, ctx.out)) else 0
     if ctx.kept_original_path and ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl):
         if not ctx.size_guard_note:

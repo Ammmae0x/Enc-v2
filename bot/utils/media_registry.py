@@ -3551,6 +3551,46 @@ def _result(category: str, summary: str, evidence_code: str) -> dict[str, str]:
     return {"category": category, "summary": summary, "evidence_code": evidence_code}
 
 
+_RESOLVE_EVIDENCE_HINT_MAP: dict[str, tuple[str, str]] = {
+    "age_verification_redirect": (
+        "age_verification_required",
+        "Age-verification restriction — use the source's permitted download or export.",
+    ),
+    "geo_blocked_redirect": (
+        "geo_blocked",
+        "Geo-blocked — this video is unavailable from the server's region.",
+    ),
+    "login_redirect": (
+        "cookie_required",
+        "Cookie, login, or password required — only public non-paywalled videos are supported.",
+    ),
+    "bot_challenge_redirect": (
+        "js_wall",
+        "Protected by a JavaScript/anti-bot challenge (public non-JS links only).",
+    ),
+    "json_layout_changed": (
+        "extractor_no_formats",
+        "No playable video formats were found on this page (metadata/JSON layout changed).",
+    ),
+    "extractor_no_formats": (
+        "extractor_no_formats",
+        "No playable video formats were found on this page (removed media or site layout change).",
+    ),
+    "source_removed_notice": (
+        "failed",
+        "Source displayed a video removal or unavailable notice (HTTP status unconfirmed) — review safely.",
+    ),
+    "redirect_missing_target": (
+        "failed",
+        "Source redirected away from the video page without playable metadata (HTTP status unconfirmed) — review safely.",
+    ),
+    "metadata_missing": (
+        "failed",
+        "Expected video metadata was missing from the source page (HTTP status unconfirmed) — review safely.",
+    ),
+}
+
+
 def classify_media_error(
     message: str = "",
     detail: str = "",
@@ -3673,6 +3713,9 @@ def classify_media_error(
             "Local cookie configuration is unreadable or invalid (not a website login prompt).",
             "cookie_config_error",
         )
+    if status is None and hint_clean in _RESOLVE_EVIDENCE_HINT_MAP:
+        hint_cat, hint_summary = _RESOLVE_EVIDENCE_HINT_MAP[hint_clean]
+        return _result(hint_cat, hint_summary, hint_clean)
     geo = re.search(
         r"\b(?:geo[- ]?(?:blocked|restricted|restriction)|"
         r"(?:unavailable|not available|blocked) in (?:your|this) (?:country|region)|"

@@ -217,6 +217,8 @@ def test_cross_origin_header_stripping_and_same_site_https_referer_policy():
     for src, dst in (
         ("https://www.freepornvideos.xxx/v", "https://cdn.other-domain.example/v.mp4"),
         ("https://a.co.uk/v", "https://b.co.uk/v.mp4"),
+        ("https://a.github.io/v", "https://b.github.io/v.mp4"),
+        ("https://a.appspot.com/v", "https://b.appspot.com/v.mp4"),
         ("https://www.freepornvideos.xxx/v", "http://cdn1.freepornvideos.xxx/v.mp4"),
         ("http://127.0.0.1:4001/v", "http://127.0.0.1:4002/v.mp4"),
         ("https://127.0.0.1:4001/v", "https://127.0.0.1:4002/v.mp4"),
@@ -234,8 +236,10 @@ def test_cross_origin_header_stripping_and_same_site_https_referer_policy():
 # ---------------------------------------------------------------------------
 
 
-def test_ranged_403_falls_back_to_plain_get_without_range_header(monkeypatch, tmp_path):
-    """CDNs that reject Range: requests with 403 must fall back cleanly to plain GET without http_chunk_size."""
+@pytest.mark.parametrize("status,explicit_range", [(403, True), (416, False), (403, False)])
+def test_ranged_rejection_falls_back_only_with_explicit_range_evidence(monkeypatch, tmp_path, status, explicit_range):
+    """Generic forbidden response stops; only unsupported Range gets a plain GET."""
+    from yt_dlp.utils import DownloadError
     yt_dlp = pytest.importorskip("yt_dlp")
     monkeypatch.setattr(ytdlp_worker, "authorize", lambda _u: None)
 
@@ -246,10 +250,12 @@ def test_ranged_403_falls_back_to_plain_get_without_range_header(monkeypatch, tm
             rng = self.headers.get("Range")
             seen_ranges.append(rng)
             if rng is not None:
-                self.send_response(403)
+                self.send_response(status)
                 self.send_header("Content-Type", "text/plain")
+                if explicit_range:
+                    self.send_header("Accept-Ranges", "none")
                 self.end_headers()
-                self.wfile.write(b"Range requests denied")
+                self.wfile.write(b"Range requests are not supported" if explicit_range else b"Access denied")
                 return
             self.send_response(200)
             self.send_header("Content-Type", "video/mp4")
@@ -265,16 +271,17 @@ def test_ranged_403_falls_back_to_plain_get_without_range_header(monkeypatch, tm
         out_path = str(tmp_path / "fallback.mp4")
         with _make_guarded_dl(yt_dlp, range_connections=2, http_chunk_size=10 * 1024 * 1024) as ydl:
             ydl._range_threshold_bytes = 1024
-            ok = ydl.dl(
-                out_path,
-                {
-                    "id": "nr1",
-                    "url": f"http://127.0.0.1:{port}/clip.mp4",
-                    "ext": "mp4",
-                    "protocol": "http",
-                    "http_headers": {"User-Agent": "Mozilla/5.0"},
-                },
-            )
+            info = {
+                "id": "nr1", "url": f"http://127.0.0.1:{port}/clip.mp4", "ext": "mp4",
+                "protocol": "http", "http_headers": {"User-Agent": "Mozilla/5.0"},
+            }
+            if status == 403 and not explicit_range:
+                with pytest.raises(DownloadError, match="HTTP Error 403"):
+                    ydl.dl(out_path, info)
+                assert seen_ranges == ["bytes=0-0"]
+                assert not Path(out_path).exists()
+                return
+            ok = ydl.dl(out_path, info)
             assert ok == (True, True)
             assert ydl._download_mode == "http-single-no-range"
             # http_chunk_size is restored after the single fallback call.
@@ -347,7 +354,8 @@ def test_http_403_evidence_distinguishes_policy_expiry_nosuchkey_and_challenge()
     from yt_dlp.networking.exceptions import HTTPError as YdlHTTPError
 
     class _FakeResp:
-        def __init__(self, status=403, headers=None, body=b""):
+        def __init__(self, status=403, headers=None, body=b"", url=""):
+            self.url = url
             self.status = status
             self.reason = "Forbidden"
             self.headers = headers or {}
@@ -403,10 +411,17 @@ def test_http_403_evidence_distinguishes_policy_expiry_nosuchkey_and_challenge()
     past_amz_url = (
         "https://cdn.example.test/clip.mp4?X-Amz-Date=20260101T000000Z&X-Amz-Expires=300&X-Amz-Signature=deadbeef"
     )
+    r_sigv4.url = past_amz_url
     hint_sigv4 = ytdlp_worker._inspect_http_403_evidence(
         YdlHTTPError(r_sigv4), media_url=past_amz_url, now_wall=now
     )
     assert hint_sigv4 == "http_403_signed_url_expired"
+
+    # Stale URL from earlier redirect and ambiguous generic token wording are not signed expiry.
+    r_redirect = _FakeResp(body=b"token expired", url="https://cdn.example.test/current.mp4")
+    assert ytdlp_worker._inspect_http_403_evidence(
+        YdlHTTPError(r_redirect), media_url=past_amz_url, now_wall=now
+    ) == ""
 
     # 4. Signed media URL with FUTURE expiry + generic 403 -> NOT treated as expired (policy refusal).
     r_future = _FakeResp(body=b"Access Denied")
@@ -677,3 +692,63 @@ def test_anomaly_brake_and_12k_queue_retention_under_403_burst():
         for idx in range(12_000)
     )
     assert len(q) == 12_000
+
+
+def test_range_slice_forbidden_after_successful_probe_never_falls_back(monkeypatch, tmp_path):
+    yt_dlp = pytest.importorskip("yt_dlp")
+    from yt_dlp.utils import DownloadError
+
+    monkeypatch.setattr(ytdlp_worker, "authorize", lambda _u: None)
+    requests = []
+
+    class SliceDenied(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            rng = self.headers.get("Range")
+            requests.append(rng)
+            if rng == "bytes=0-0":
+                self.send_response(206)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Range", "bytes 0-0/4096")
+                self.send_header("Content-Length", "1")
+                self.end_headers()
+                self.wfile.write(b"x")
+                return
+            self.send_response(403)
+            self.end_headers()
+            self.wfile.write(b"Forbidden")
+
+        def log_message(self, *args):
+            return None
+
+    srv, port, thread = _start_http_server(SliceDenied)
+    try:
+        dest = tmp_path / "slice.mp4"
+        with _make_guarded_dl(yt_dlp, range_connections=2, http_chunk_size=1024) as ydl:
+            ydl._range_threshold_bytes = 1
+            with pytest.raises(DownloadError, match="HTTP Error 403"):
+                ydl.dl(str(dest), {"id": "slice", "url": f"http://127.0.0.1:{port}/clip.mp4",
+                                   "ext": "mp4", "protocol": "http", "http_headers": {}})
+        assert requests[0] == "bytes=0-0"
+        assert len(requests) >= 2 and all(r is not None for r in requests)
+        assert not dest.exists() and not Path(str(dest) + ".part").exists()
+    finally:
+        _stop_http_server(srv, thread)
+
+
+def test_same_site_redirect_never_invents_referer_or_trusts_malformed_value():
+    src = "https://www.freepornvideos.xxx/video"
+    dst = "https://cdn.freepornvideos.xxx/media"
+    assert ytdlp_worker._prepare_public_redirect_headers({"User-Agent": "ua"}, src, dst) == {"User-Agent": "ua"}
+    assert ytdlp_worker._prepare_public_redirect_headers({"Referer": "https://example.test:bad"}, src, dst) == {}
+
+
+def test_expiry_refresh_requires_typed_download_403_and_verified_evidence():
+    assert not ytdlp_utils._is_retryable_token_error({
+        "code": "failed", "http_status": 403, "stage": "download", "detail": "token expired",
+    })
+    assert not ytdlp_utils._is_retryable_token_error({
+        "code": "failed", "stage": "download", "evidence_hint": "http_403_signed_url_expired",
+    })
+    assert ytdlp_utils._is_retryable_token_error({
+        "code": "failed", "http_status": 403, "stage": "download", "evidence_hint": "http_403_signed_url_expired",
+    })

@@ -24,6 +24,23 @@ _ALLOWED_STAGES = frozenset(
         "cooldown_defer",
     }
 )
+_ALLOWED_PHASES = frozenset(
+    {
+        "preflight",
+        "page_fetch",
+        "redirect_check",
+        "metadata_missing",
+        "json_layout",
+        "no_formats",
+        "format_select",
+        "media_probe",
+        "media_transfer",
+        "manifest_fetch",
+        "merge",
+        "verify",
+    }
+)
+_SAFE_EXC_CLASS_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$", re.ASCII)
 _ALLOWED_RETRY_DECISIONS = frozenset(
     {
         "none",
@@ -95,6 +112,18 @@ def sanitize_stage(value: Any) -> str:
     return text if text in _ALLOWED_STAGES else ""
 
 
+def sanitize_phase(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    return text if text in _ALLOWED_PHASES else ""
+
+
+def sanitize_exc_class(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text or not _SAFE_EXC_CLASS_RE.fullmatch(text):
+        return ""
+    return text
+
+
 def sanitize_retry_decision(value: Any) -> str:
     text = str(value or "").strip().lower()
     return text if text in _ALLOWED_RETRY_DECISIONS else ""
@@ -139,6 +168,8 @@ def build_diagnostic_record(
     origin: str = "",
     authorized_mode: bool = False,
     stage: str = "",
+    phase: str = "",
+    exc_class: str = "",
     retry_decision: str = "none",
     elapsed_ms: float | None = None,
     ytdlp_version: str = "",
@@ -164,6 +195,12 @@ def build_diagnostic_record(
         clean_ext = _clean_enum(extractor)
         if clean_ext:
             out["evidence"]["extractor"] = clean_ext
+        clean_phase = sanitize_phase(phase)
+        if clean_phase:
+            out["evidence"]["phase"] = clean_phase
+        clean_exc = sanitize_exc_class(exc_class)
+        if clean_exc:
+            out["evidence"]["exc_class"] = clean_exc
         pub_origin = canonical_origin_from_record({"canonical_origin": origin}) if origin else "unknown"
         if pub_origin != "unknown":
             out["canonical_origin"] = pub_origin
@@ -336,6 +373,8 @@ def group_failure_diagnostics(records: list[dict[str, Any]]) -> list[dict[str, A
                 "http_status_counts": Counter(),
                 "evidence_codes": Counter(),
                 "stages": Counter(),
+                "phases": Counter(),
+                "exc_classes": Counter(),
                 "retry_decisions": Counter(),
             }
             buckets[key] = bucket
@@ -352,6 +391,13 @@ def group_failure_diagnostics(records: list[dict[str, Any]]) -> list[dict[str, A
         st = sanitize_stage(rec.get("stage"))
         if st:
             bucket["stages"][st] += 1
+        if origin != "authorized-source":
+            ph = sanitize_phase(rec.get("phase"))
+            if ph:
+                bucket["phases"][ph] += 1
+            ec = sanitize_exc_class(rec.get("exc_class"))
+            if ec:
+                bucket["exc_classes"][ec] += 1
         rd = sanitize_retry_decision(rec.get("retry_decision"))
         if rd:
             bucket["retry_decisions"][rd] += 1
@@ -364,6 +410,8 @@ def group_failure_diagnostics(records: list[dict[str, Any]]) -> list[dict[str, A
                 "http_status_counts": dict(bucket["http_status_counts"]),
                 "evidence_codes": dict(bucket["evidence_codes"]),
                 "stages": dict(bucket["stages"]),
+                "phases": dict(bucket["phases"]),
+                "exc_classes": dict(bucket["exc_classes"]),
                 "retry_decisions": dict(bucket["retry_decisions"]),
             }
         )

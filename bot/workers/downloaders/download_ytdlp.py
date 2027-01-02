@@ -236,9 +236,17 @@ class YtDlp:
             if type(raw_status) is int and 100 <= raw_status <= 599:
                 meta["http_status"] = raw_status
             if not getattr(self, "authorized_source_used", False):
+                from bot.utils.download_errors import sanitize_exc_class, sanitize_phase
+
                 err_ext = getattr(err, "extractor", None)
                 if isinstance(err_ext, str) and err_ext.strip():
                     meta["extractor"] = err_ext.strip().lower()[:48]
+                err_phase = sanitize_phase(getattr(err, "phase", None))
+                if err_phase:
+                    meta["phase"] = err_phase
+                err_exc = sanitize_exc_class(getattr(err, "exc_class", None))
+                if err_exc:
+                    meta["exc_class"] = err_exc
             err_ver = getattr(err, "ytdlp_version", None)
             if isinstance(err_ver, str) and err_ver.strip():
                 meta["ytdlp_version"] = err_ver.strip()[:32]

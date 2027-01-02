@@ -538,6 +538,8 @@ def _copy_diagnostic_fields(src: dict[str, Any], dst: dict[str, Any]) -> None:
         legacy_unconfirmed_gone,
         safe_origin_id,
         sanitize_elapsed_ms,
+        sanitize_exc_class,
+        sanitize_phase,
         sanitize_retry_decision,
         sanitize_stage,
     )
@@ -559,6 +561,12 @@ def _copy_diagnostic_fields(src: dict[str, Any], dst: dict[str, Any]) -> None:
         ext = str(src.get("extractor") or "").strip().lower()
         if ext and "://" not in ext and "?" not in ext and "/" not in ext:
             dst["extractor"] = ext[:48]
+        ph = sanitize_phase(src.get("phase"))
+        if ph:
+            dst["phase"] = ph
+        ec = sanitize_exc_class(src.get("exc_class"))
+        if ec:
+            dst["exc_class"] = ec
     origin = canonical_origin_from_record(src)
     if origin != "unknown":
         dst["canonical_origin"] = origin
@@ -986,6 +994,8 @@ def _record_failed_job(
     extractor: str | None = None,
     ytdlp_version: str | None = None,
     stage: str | None = None,
+    phase: str | None = None,
+    exc_class: str | None = None,
     retry_decision: str | None = None,
     elapsed_ms: float | None = None,
     stage_timings: dict[str, Any] | None = None,
@@ -1038,6 +1048,8 @@ def _record_failed_job(
         canonical_origin_from_record,
         opaque_origin_id,
         sanitize_elapsed_ms,
+        sanitize_exc_class,
+        sanitize_phase,
         sanitize_retry_decision,
         sanitize_stage,
     )
@@ -1112,6 +1124,13 @@ def _record_failed_job(
     clean_stage = sanitize_stage(stage)
     if clean_stage:
         failure["stage"] = clean_stage
+    if not is_auth_rec:
+        clean_phase = sanitize_phase(phase)
+        if clean_phase:
+            failure["phase"] = clean_phase
+        clean_exc = sanitize_exc_class(exc_class)
+        if clean_exc:
+            failure["exc_class"] = clean_exc
     clean_rdec = sanitize_retry_decision(retry_decision)
     if clean_rdec:
         failure["retry_decision"] = clean_rdec

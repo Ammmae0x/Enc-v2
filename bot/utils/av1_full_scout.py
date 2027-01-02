@@ -135,12 +135,15 @@ def _metric_deltas(reference, candidate, key):
             for a, b in zip(reference, candidate)]
 
 
-def full_scout_decision(reference_text, candidate_text, fps, *, banding=False, dual_model=False):
+def full_scout_decision(reference_text, candidate_text, fps, *, banding=False, dual_model=False,
+                        relative_banding=False):
     """Same strict five-metric/paired weak-frame criteria as offline research.
 
     The caller must separately verify exact source/reference/candidate PTS.
     Positive evidence is limited to these sampled frames, never the full video.
     """
+    if relative_banding and not banding:
+        raise ValueError("Relative banding requires original-source evidence")
     reference = parse_full_scout_stats(reference_text, fps, banding=banding, dual_model=dual_model)
     candidate = parse_full_scout_stats(candidate_text, fps, banding=banding, dual_model=dual_model)
     # Validated finite floats are at most 1e6 and round-trip decimal strings
@@ -149,10 +152,10 @@ def full_scout_decision(reference_text, candidate_text, fps, *, banding=False, d
     with localcontext() as ctx:
         ctx.prec = 400
         return _decimal_scout_decision(reference, candidate, fps, banding=banding,
-                                       dual_model=dual_model)
+                                       dual_model=dual_model, relative_banding=relative_banding)
 
 
-def _decimal_scout_decision(reference, candidate, fps, *, banding, dual_model):
+def _decimal_scout_decision(reference, candidate, fps, *, banding, dual_model, relative_banding=False):
     worst = {}
     mean = {}
     negative = {}
@@ -209,4 +212,26 @@ def _decimal_scout_decision(reference, candidate, fps, *, banding, dual_model):
         }
         if not band_ok:
             report["status"] = "rejected"
+        if relative_banding:
+            # FR CAMBI clamps both outputs to zero when each is below the
+            # original's banding. A worse candidate can therefore pass FR.
+            # Compare the raw estimator against the encoded x265 reference
+            # too, with the same exact one-second gate and a worst-frame
+            # peak guard (not an assertion of subjective visual quality).
+            raw = _metric_deltas(reference, candidate, "cambi")
+            raw_windows = [sum(raw[i:i + fps]) for i in range(0, len(raw), fps)]
+            peak_delta = (max(Decimal(str(row["cambi"])) for row in candidate)
+                          - max(Decimal(str(row["cambi"])) for row in reference))
+            positive = [i for i, value in enumerate(raw_windows) if value > 0]
+            relative_ok = not positive and peak_delta <= 0
+            report["relative_banding"] = {
+                "status": "passed" if relative_ok else "rejected",
+                "mean_delta": float(sum(raw) / len(raw)),
+                "worst_second_delta": float(max(raw_windows) / fps),
+                "positive_window_indices": positive,
+                "peak_delta": float(peak_delta),
+                "peak_increased": peak_delta > 0,
+            }
+            if not relative_ok:
+                report["status"] = "rejected"
     return report

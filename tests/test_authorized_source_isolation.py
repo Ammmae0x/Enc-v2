@@ -1235,3 +1235,86 @@ def test_partial_or_malformed_auth_marker_never_selects_public_mode(marker_key, 
             expected_job_id=marker.get(ssm.AUTH_REQUIRED_JOB_KEY),
         )
     assert exc.value.code == "authorization_required"
+
+
+@pytest.mark.parametrize("store", ["failed_jobs", "quarantine"])
+def test_authorized_replay_retains_restricted_queue_on_unconfirmed_rollback(monkeypatch, store):
+    from unittest.mock import AsyncMock
+    from bot.workers.auto import transcode
+
+    ssm.source_sessions.clear_all_for_test()
+    monkeypatch.setenv(ALLOW_ENV, f"{ssm.SUPPORTED_METHOD}@{ORIGIN}")
+    monkeypatch.setattr(_bot, "queue", {})
+    monkeypatch.setattr(_bot, "queue_meta", {})
+    monkeypatch.setattr(_bot, "quarantine", {})
+    monkeypatch.setattr(_bot, "failed_jobs", [])
+    monkeypatch.setattr(transcode.entime, "ind_pause", False)
+    monkeypatch.setattr(transcode.entime, "time", 0)
+    monkeypatch.setattr(transcode.entime, "msg", [])
+    qid = (301, 9)
+    url = ORIGIN + "/video/fixture"
+    rec = {
+        "queue_id": qid,
+        "name": "fixture.mkv",
+        "reason": "Authentication required (HTTP 401) — valid credentials or a public link",
+        "err_type": "DOWNLOAD",
+        "category": "AUTH_OR_POLICY",
+        "timestamp": 1700000001.0,
+        "queue_meta": {"priority": 1, "file_unique_id": "uid-fixture"},
+        "job_entry": ["fixture.mkv", "fixture.mkv", [0, 0, ["yt-dlp", 720], 0, [True, url]]],
+    }
+    if store == "failed_jobs":
+        _bot.failed_jobs.append(rec)
+    else:
+        stored = dict(rec, queue_id=list(qid), queue_id_is_tuple=True)
+        _bot.quarantine[quarantine_utils.key(qid)] = {"count": 1, "held": True, "record": stored}
+    save = AsyncMock(return_value=True)
+    monkeypatch.setattr("bot.utils.db_utils.save2db", save)
+    monkeypatch.setattr("bot.workers.handlers.queue.sync_active_queue_uids", lambda: None)
+    monkeypatch.setattr("bot.utils.batch_utils.retry_needs_batch_selection", lambda *_: False)
+    monkeypatch.setattr("bot.utils.web_subs.retry_metadata", lambda m: dict(m))
+
+    async def ambiguous(*_a, **_kw):
+        error = RuntimeError("MongoDB acknowledgement unconfirmed")
+        error.config_rollback_unconfirmed = True
+        raise error
+
+    monkeypatch.setattr("bot.utils.backup_utils.change_config_locked", ambiguous)
+
+    async def run():
+        async with TestClient(TestServer(create_app(SECRET))) as client:
+            csrf = {**AUTH, **CSRF, "Origin": str(client.make_url("/"))[:-1]}
+            status = await (await client.get("/api/settings/source-sessions", headers=AUTH)).json()
+            job = next(j for j in status["blocked_jobs"] if j["store"] == store)
+            response = await client.post(
+                "/api/settings/source-sessions/create", headers=csrf,
+                json={"origin": ORIGIN, "job_id": job["id"], "store": store,
+                      "ttl_seconds": 300, "cookie_export": _netscape().decode()},
+            )
+            assert response.status == 200
+            sid = (await response.json())["session"]["session_id"]
+            replay = await client.post(
+                "/api/settings/source-sessions/replay", headers=csrf,
+                json={"id": job["id"], "store": store, "session_id": sid,
+                      "revision": job["revision"]},
+            )
+            assert replay.status == 503
+            assert (await replay.json())["error"] == "replay_settlement_unconfirmed"
+            assert qid in _bot.queue and transcode.entime.ind_pause
+            assert _bot.queue_meta[qid][ssm.AUTH_REQUIRED_META_KEY] is True
+            assert COOKIE_VAL not in json.dumps(_bot.queue_meta[qid])
+            if store == "failed_jobs":
+                assert _bot.failed_jobs == [rec]
+            else:
+                assert _bot.quarantine[quarantine_utils.key(qid)]["held"] is True
+            with pytest.raises(ssm.SourceSessionError):
+                ssm.source_sessions.checkout_for_queue_job(
+                    qid, url, auth_required=True, expected_origin=ORIGIN,
+                    expected_method=ssm.SUPPORTED_METHOD, expected_job_id=job["id"],
+                )
+            save.assert_awaited_once()
+
+    try:
+        asyncio.run(run())
+    finally:
+        ssm.source_sessions.clear_all_for_test()

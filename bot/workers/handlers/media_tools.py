@@ -791,7 +791,9 @@ class QueueRetryError(RuntimeError):
 
 async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, revision=None, batch_ids=None, batch_plan=None) -> tuple[int, int, int]:
     """Re-insert retryable failed job snapshots back into `_bot.queue` and save DB."""
-    from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, bump_queue_version
+    from bot.utils.queue_utils import (
+        QUEUE_SAVE_ERROR, QueueSnapshot, RetrySettlementUnconfirmed, bump_queue_version,
+    )
     from bot import batch_lock, config_lock
     from bot.utils.batch_utils import retry_needs_batch_selection
     from bot.utils.db_utils import save2db_queue_and_batches
@@ -884,7 +886,11 @@ async def _requeue_failed_jobs(*, only_transient: bool = False, selected=None, r
                 unretryable += 1
         if requeued:
             save = save2db_queue_and_batches if restored_batch else save2db
-            if not await before.persist_retry(save, retried_ids):
+            try:
+                saved = await before.persist_retry(save, retried_ids)
+            except RetrySettlementUnconfirmed as exc:
+                raise QueueRetryError(str(exc)) from exc
+            if not saved:
                 raise QueueRetryError(QUEUE_SAVE_ERROR)
             from bot.workers.auto import transcode as _tc_retry
 

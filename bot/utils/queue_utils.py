@@ -49,6 +49,27 @@ def resolve_source_msg_id(msg_id: Any) -> int | None:
 
 QUEUE_SAVE_ERROR = "Failed to persist queue changes. Queue unchanged."
 
+RETRY_SETTLEMENT_WARNING = (
+    "Retry queue entry preserved; failure-record rollback unconfirmed. "
+    "Queue acquisition paused. Check storage health before resuming."
+)
+
+
+class RetrySettlementUnconfirmed(RuntimeError):
+    """A durable retry insertion must remain until its old receipt is safe."""
+
+
+def preserve_retry_after_unconfirmed_rollback():
+    """Keep the durable insertion and pause acquisition for reconciliation."""
+    from bot.workers.auto import transcode
+    from bot.workers.handlers.queue import sync_active_queue_uids
+
+    if not transcode.entime.ind_pause:
+        transcode.entime.pause_indefinitely()
+    sync_active_queue_uids()
+    bump_queue_version()
+    LOGS.warning("[failed_jobs] Owner action required: %s", RETRY_SETTLEMENT_WARNING)
+
 
 @asynccontextmanager
 async def report_cancelled_queue_save(notify):
@@ -103,6 +124,11 @@ class QueueSnapshot:
             await change_config_locked("failed_jobs", persist_failed_jobs)
         except BaseException as exc:
             _bot.failed_jobs[:] = previous
+            if getattr(exc, "config_rollback_unconfirmed", False):
+                preserve_retry_after_unconfirmed_rollback()
+                if not isinstance(exc, Exception):
+                    raise
+                raise RetrySettlementUnconfirmed(RETRY_SETTLEMENT_WARNING) from exc
             self.restore()
             if await save() is False:
                 raise RuntimeError("Could not persist retry rollback") from exc

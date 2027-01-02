@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="442" viewBox="0 0 900 442" role="img" aria-labelledby="title desc">
+  <title id="title">Durable retry replay compensation ordering</title>
+  <desc id="desc">A simulated ambiguous MongoDB failure-record removal previously rolled back a durable queue insertion before the compensating write was acknowledged, leaving no durable copy if the process stopped. The repair waits for the exact compensation or retains the queue and pauses acquisition.</desc>
+  <rect width="900" height="442" rx="18" fill="#101824"/>
+  <g font-family="system-ui,sans-serif" fill="#edf3fb">
+    <text x="28" y="40" font-size="25" font-weight="700">Never remove the last durable copy of a retry</text>
+    <text x="28" y="66" font-size="14" fill="#a9b9ce">Controlled failure injection · extracted actual transaction methods · simulated remote storage</text>
+    <rect x="28" y="92" width="844" height="77" rx="10" fill="#223044"/>
+    <text x="48" y="120" font-size="15" font-weight="600">Queue insertion commits → failure record removal applies → Mongo acknowledgement is lost</text>
+    <text x="48" y="147" font-size="13" fill="#a9b9ce">Durable queue: 1 · durable failure store: 0 · compensating restoration pending</text>
+    <path d="M450 169v20H227v12 M450 189h223v12" stroke="#8c9fb8" stroke-width="2" fill="none"/>
+    <rect x="28" y="201" width="405" height="174" rx="12" fill="#2f2630" stroke="#a56355"/>
+    <text x="48" y="229" font-size="17" font-weight="700" fill="#f7a88f">BEFORE: rollback without proof</text>
+    <text x="48" y="258" font-size="14">Remove the durable queue entry immediately.</text>
+    <text x="48" y="285" font-size="14">Failure-store compensation not yet confirmed.</text>
+    <rect x="48" y="310" width="365" height="45" rx="7" fill="#75443b"/>
+    <text x="230" y="337" font-size="17" font-weight="700" text-anchor="middle">0 queue · 0 failed = loss window</text>
+    <rect x="467" y="201" width="405" height="174" rx="12" fill="#1b3437" stroke="#4da88a"/>
+    <text x="487" y="229" font-size="17" font-weight="700" fill="#82dfc3">AFTER: exact generation gate</text>
+    <text x="487" y="258" font-size="14">Compensation acknowledged: restore queue safely.</text>
+    <text x="487" y="285" font-size="14">Unconfirmed: retain queue, pause acquisition.</text>
+    <rect x="487" y="310" width="365" height="45" rx="7" fill="#235e52"/>
+    <text x="669" y="337" font-size="17" font-weight="700" text-anchor="middle">≥1 durable copy in both outcomes</text>
+    <text x="28" y="405" font-size="13" fill="#a9b9ce">Synthetic storage failure only. No production queue, credentials, or Railway changes.</text>
+    <text x="28" y="424" font-size="13" fill="#a9b9ce">Restricted source markers remain bound to queued metadata; sessions are unbound on failure.</text>
+  </g>
+</svg>

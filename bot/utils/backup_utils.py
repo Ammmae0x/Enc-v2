@@ -1691,11 +1691,28 @@ async def change_config_locked(section, operation, *args, **kwargs):
                     f"MongoDB acknowledgement unconfirmed for {', '.join(sorted(set(failed_stores)))}"
                 )
         return result
-    except BaseException:
-        await asyncio.gather(writer, return_exceptions=True)
-        await asyncio.to_thread(undo)
-        if prior_payload is not None and section in scheduled_gens:
-            db_utils.rollback_mongo_mirror(section, scheduled_gens[section], prior_payload)
+    except BaseException as exc:
+        try:
+            await asyncio.gather(writer, return_exceptions=True)
+            await asyncio.to_thread(undo)
+            if prior_payload is not None and section in scheduled_gens:
+                # A committed removal may have lost its acknowledgement.
+                # Do not let a replay caller discard the already-durable
+                # queue insertion until restoration of the old receipt is
+                # itself acknowledged.
+                compensation = db_utils.rollback_mongo_mirror(
+                    section, scheduled_gens[section], prior_payload
+                )
+                if (
+                    compensation is None
+                    or not await db_utils.await_mongo_mirror_ack(section, compensation)
+                    or not db_utils.mongo_mirror_generation_is_current_ack(section, compensation)
+                ):
+                    exc.config_rollback_unconfirmed = True
+        except BaseException as rollback_exc:
+            if section in ("failed_jobs", "quarantine"):
+                rollback_exc.config_rollback_unconfirmed = True
+            raise
         raise
 
 

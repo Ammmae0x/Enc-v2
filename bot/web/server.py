@@ -1044,7 +1044,11 @@ def create_app(token=""):
         from bot.utils.backup_utils import change_config_locked
         from bot.utils.batch_utils import retry_needs_batch_selection
         from bot.utils.db_utils import save2db
-        from bot.utils.queue_utils import QueueSnapshot, bump_queue_version
+        from bot.utils.queue_utils import (
+            QueueSnapshot,
+            bump_queue_version,
+            preserve_retry_after_unconfirmed_rollback,
+        )
         from bot.utils.source_session_manager import (
             STATUS_AUTHORIZED,
             SourceSessionError,
@@ -1183,8 +1187,13 @@ def create_app(token=""):
                     updated[target] = dict(row_obj, held=False)
                 try:
                     await change_config_locked("quarantine", quarantine_utils.commit, updated)
-                except BaseException:
+                except BaseException as exc:
                     source_sessions.release_queue_job(qid, consume=False)
+                    if getattr(exc, "config_rollback_unconfirmed", False):
+                        preserve_retry_after_unconfirmed_rollback()
+                        if not isinstance(exc, Exception):
+                            raise
+                        return web.json_response({"ok": False, "error": "replay_settlement_unconfirmed"}, status=503)
                     before.restore()
                     if await asyncio.shield(save2db()) is False:
                         raise RuntimeError("Could not persist authorized replay rollback")
@@ -1194,9 +1203,14 @@ def create_app(token=""):
                 _bot.failed_jobs[:] = [row for row in prev_failed if id(row) != id(row_obj)]
                 try:
                     await change_config_locked("failed_jobs", persist_failed_jobs)
-                except BaseException:
+                except BaseException as exc:
                     _bot.failed_jobs[:] = prev_failed
                     source_sessions.release_queue_job(qid, consume=False)
+                    if getattr(exc, "config_rollback_unconfirmed", False):
+                        preserve_retry_after_unconfirmed_rollback()
+                        if not isinstance(exc, Exception):
+                            raise
+                        return web.json_response({"ok": False, "error": "replay_settlement_unconfirmed"}, status=503)
                     before.restore()
                     if await asyncio.shield(save2db()) is False:
                         raise RuntimeError("Could not persist authorized replay rollback")

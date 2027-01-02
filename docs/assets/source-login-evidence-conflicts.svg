@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 326" role="img" aria-label="Four reproduced false login decisions become zero">
+ <rect width="920" height="326" rx="16" fill="#101827"/>
+ <g font-family="sans-serif" fill="#f1f5f9">
+  <text x="30" y="36" font-size="22" font-weight="bold">Credential eligibility must follow current evidence</text>
+  <text x="30" y="61" font-size="13" fill="#a8bbd0">Measured regression fixtures · stale cookie-required category vs. structured observations</text>
+  <text x="32" y="99" font-size="14" font-weight="bold">Observed evidence</text>
+  <text x="440" y="99" font-size="14" font-weight="bold">Before</text>
+  <text x="668" y="99" font-size="14" font-weight="bold">After</text>
+  <g font-size="14">
+   <text x="32" y="136">HTTP 429 · rate limit</text><text x="440" y="136" fill="#ffb4a9">Login eligible</text><text x="668" y="136" fill="#78d9b6">Not eligible</text>
+   <text x="32" y="173">HTTP 503 · server failure</text><text x="440" y="173" fill="#ffb4a9">Login eligible</text><text x="668" y="173" fill="#78d9b6">Not eligible</text>
+   <text x="32" y="210">Redirect · wrong video identity</text><text x="440" y="210" fill="#ffb4a9">Login eligible</text><text x="668" y="210" fill="#78d9b6">Not eligible</text>
+   <text x="32" y="247">Redirect · homepage</text><text x="440" y="247" fill="#ffb4a9">Login eligible</text><text x="668" y="247" fill="#78d9b6">Not eligible</text>
+  </g>
+  <path d="M30 110H890M30 148H890M30 185H890M30 222H890M30 260H890" stroke="#34465c"/>
+  <text x="30" y="298" font-size="14" fill="#a8bbd0">4/4 false eligibility → 0/4; 3/3 genuine-login controls still pass. Offline evidence only.</text>
+ </g>
+</svg>

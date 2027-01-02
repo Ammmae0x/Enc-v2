@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="338" viewBox="0 0 980 338">
+ <rect width="980" height="338" fill="#f8fafc"/>
+ <text x="28" y="38" font-family="sans-serif" font-size="23" font-weight="700" fill="#172554">Source Review: avoid futile repeated acquisition</text>
+ <text x="28" y="66" font-family="sans-serif" font-size="14" fill="#475569">Replayed actual retry-scope and failure-playbook functions; neutral synthetic records</text>
+ <g font-family="sans-serif" font-size="15">
+  <rect x="28" y="91" width="445" height="172" rx="10" fill="#fff1f2" stroke="#fecdd3"/>
+  <text x="46" y="118" font-weight="700" fill="#9f1239">Before</text>
+  <text x="46" y="147" fill="#334155">9 known redirect/identity/removal observations</text>
+  <text x="46" y="170" font-weight="700" fill="#9f1239">9/9 allowed another job retry</text>
+  <text x="46" y="193" fill="#334155">Stale stored network classification remained transient</text>
+  <text x="46" y="222" fill="#334155">Typed HTTP 401 / 403 + stale failed category</text>
+  <text x="46" y="245" font-weight="700" fill="#9f1239">2/2 allowed automatic retry</text>
+  <rect x="507" y="91" width="445" height="172" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/>
+  <text x="525" y="118" font-weight="700" fill="#065f46">After</text>
+  <text x="525" y="147" fill="#334155">Known structured source observations</text>
+  <text x="525" y="170" font-weight="700" fill="#065f46">0/9 automatic retries; 9/9 Source Review</text>
+  <text x="525" y="193" fill="#334155">Original failure snapshot remains unchanged</text>
+  <text x="525" y="222" fill="#334155">Typed HTTP 401 / 403 + stale failed category</text>
+  <text x="525" y="245" font-weight="700" fill="#065f46">0/2 automatic retries; policy review retained</text>
+ </g>
+ <rect x="28" y="280" width="924" height="40" rx="8" fill="#dbeafe"/>
+ <text x="44" y="305" font-family="sans-serif" font-size="14" font-weight="700" fill="#1e40af">Control: ambiguous unclassified failure still receives its bounded job retry; network and cooldown paths preserved.</text>
+</svg>

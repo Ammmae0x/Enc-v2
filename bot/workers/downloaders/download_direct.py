@@ -1,5 +1,6 @@
 """Implementation for download direct."""
 
+import errno
 import re
 
 from . import download as facade
@@ -249,6 +250,16 @@ class DirectHTTP:
                                         )
                                     abort.set()
                                     return False
+                                r_hdrs_pre = getattr(r_resp, "headers", None) or {}
+                                if r_resp.status in (401, 404, 410) or (
+                                    r_resp.status == 403
+                                    and str(r_hdrs_pre.get("Accept-Ranges") or "").strip().lower() != "none"
+                                ):
+                                    abort.set()
+                                    raise _DirectStatusError(
+                                        r_resp.status,
+                                        getattr(r_resp, "reason", "") or "",
+                                    )
                                 if r_resp.status != 206:
                                     abort.set()
                                     return False
@@ -332,7 +343,10 @@ class DirectHTTP:
                         except RuntimeError:
                             abort.set()
                             raise
-                        except (aiohttp.ClientError, TimeoutError, OSError):
+                        except (aiohttp.ClientError, TimeoutError, OSError) as exc:
+                            if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+                                abort.set()
+                                raise RuntimeError("Insufficient disk space during HTTP download") from exc
                             if write_buf and not abort.is_set():
                                 payload = bytes(write_buf)
                                 write_buf.clear()
@@ -340,8 +354,10 @@ class DirectHTTP:
                                     written = await facade.file_io(_pwrite_all, flushed_pos, payload)
                                     flushed_pos += written
                                     pos = flushed_pos
-                                except OSError:
-                                    pass
+                                except OSError as w_exc:
+                                    if w_exc.errno == errno.ENOSPC:
+                                        abort.set()
+                                        raise RuntimeError("Insufficient disk space during HTTP download") from w_exc
                             delta_lost = buffered_pos - flushed_pos
                             if delta_lost > 0:
                                 bytes_done[0] = max(0, bytes_done[0] - delta_lost)
@@ -533,6 +549,7 @@ class DirectHTTP:
                     pos = disk_size
             return pos if pos == total else None
 
+        seen_urls: set[str] = {current_url}
         try:
             for hop in range(6):
                 redirected = False
@@ -553,6 +570,9 @@ class DirectHTTP:
                                 if not loc or hop >= 5:
                                     raise RuntimeError("Too many or invalid redirects")
                                 next_url = urljoin(current_url, loc)
+                                if next_url in seen_urls:
+                                    raise RuntimeError("Redirect loop detected")
+                                seen_urls.add(next_url)
                                 prev_p = urlsplit(current_url)
                                 next_p = urlsplit(next_url)
                                 if (
@@ -675,6 +695,8 @@ class DirectHTTP:
                                                 total = int(retry_resp.content_length or 0)
                                                 content_enc = str(fb_hdrs.get("Content-Encoding") or "identity").lower()
                                                 fb_remaining = await facade.file_io(available_bytes)
+                                                if total > fb_remaining:
+                                                    raise RuntimeError("Insufficient disk space for HTTP download")
                                                 done = await _stream_response_to_tmp(retry_resp, fb_remaining)
                                                 break
                                         except aiohttp.ServerDisconnectedError:
@@ -771,15 +793,35 @@ class DirectHTTP:
                     err_info = media_registry.classify_media_error(
                         str(out_exc), http_status=err_status
                     )
+                    elapsed_ms = max(0.0, (facade.time.monotonic() - t0) * 1000.0)
+                    err_cat = err_info.get("category", "failed")
+                    err_ev = err_info.get("evidence_code", "")
+                    err_phase = (
+                        "redirect_check"
+                        if "redirect" in str(out_exc).lower()
+                        else "direct_transfer"
+                    )
+                    try:
+                        out_exc.error_category = err_cat
+                        if err_ev:
+                            out_exc.evidence_code = err_ev
+                        out_exc.stage = "download"
+                        out_exc.phase = err_phase
+                        out_exc.extractor = "direct"
+                        out_exc.exc_class = type(out_exc).__name__
+                        out_exc.elapsed_ms = round(elapsed_ms, 1)
+                    except (AttributeError, TypeError):
+                        pass
                     record_download_event(
                         (urlsplit(current_url).hostname or "").lower(),
                         ok=False,
                         mode="direct-http",
-                        error_category=err_info.get("category", "failed"),
+                        error_category=err_cat,
+                        evidence_code=err_ev,
                         extractor="direct",
                         http_status=err_status,
                         stage="download",
-                        duration_ms=max(0.0, (facade.time.monotonic() - t0) * 1000.0),
+                        duration_ms=elapsed_ms,
                         session_state="public",
                     )
                 except Exception:

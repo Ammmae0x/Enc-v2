@@ -3580,6 +3580,13 @@ _RESOLVE_EVIDENCE_HINT_MAP: dict[str, tuple[str, str]] = {
         "failed",
         "Source displayed a video removal or unavailable notice (HTTP status unconfirmed) — review safely.",
     ),
+    "redirect_same_site_home": ("failed", "Source redirected to its homepage, not the requested video."),
+    "redirect_missing_video_id": ("failed", "Source redirected to a video route without the requested identifier."),
+    "redirect_wrong_video_identity": ("failed", "Source redirected to a different video identifier."),
+    "redirect_foreign_origin": ("failed", "Source redirected outside its expected origin; review safely."),
+    "redirect_unqualified_target": ("failed", "Source redirect target was missing or unqualified; review safely."),
+    "redirect_noncanonical_route": ("failed", "Source redirected to an unrecognized same-site route; review safely."),
+    "metadata_identity_mismatch": ("failed", "Source metadata does not identify the requested video; review safely."),
     "redirect_missing_target": (
         "failed",
         "Source redirected away from the video page without playable metadata (HTTP status unconfirmed) — review safely.",

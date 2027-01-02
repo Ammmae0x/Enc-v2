@@ -1051,49 +1051,75 @@ def _extract_flashvars_dict(webpage: str) -> dict[str, Any]:
     return {}
 
 
-def _is_matching_pornhub_video_url(final_url: str, video_id: str, host: str) -> bool:
-    """Require the same HTTPS source site, canonical video route and exact identity."""
+def _redirect_target_evidence(final_url: str, video_id: str, host: str) -> str:
+    """Classify the resolved target using only fixed enums; never expose its URL or path."""
     if not final_url or not video_id:
-        return False
+        return "redirect_unqualified_target"
     try:
         parsed = urllib.parse.urlsplit(final_url)
         hostname = (parsed.hostname or "").lower().rstrip(".")
         if (parsed.scheme.lower() != "https" or parsed.port not in (None, 443)
-                or parsed.username is not None or parsed.password is not None
-                or not (hostname == host or hostname.endswith("." + host))):
-            return False
+                or parsed.username is not None or parsed.password is not None or not hostname):
+            return "redirect_unqualified_target"
+        if not (hostname == host or hostname.endswith("." + host)):
+            return "redirect_foreign_origin"
     except ValueError:
-        return False
+        return "redirect_unqualified_target"
     target = video_id.strip().lower()
     keys = [val.strip().lower() for key, val in urllib.parse.parse_qsl(parsed.query)
             if key.lower() == "viewkey"]
-    if keys and any(key != target for key in keys):
-        return False
-    if parsed.path.lower().rstrip("/") in ("/view_video.php", "/video/show"):
-        return bool(keys)
+    path = parsed.path.lower().rstrip("/")
+    if not path:
+        return "redirect_same_site_home"
+    if path in ("/view_video.php", "/video/show"):
+        if not keys:
+            return "redirect_missing_video_id"
+        return "redirect_wrong_video_identity" if any(key != target for key in keys) else "matched"
     embed_m = _EMBED_PATH_RE.match(parsed.path)
-    return bool(embed_m and embed_m.group(1).lower() == target)
+    if embed_m:
+        if embed_m.group(1).lower() != target or any(key != target for key in keys):
+            return "redirect_wrong_video_identity"
+        return "matched"
+    return "redirect_noncanonical_route"
 
 
-def _check_pornhub_page(final_url: str, webpage: str, video_id: str, host: str) -> bool:
+def _is_matching_pornhub_video_url(final_url: str, video_id: str, host: str) -> bool:
+    return _redirect_target_evidence(final_url, video_id, host) == "matched"
+
+
+def _check_pornhub_page(final_url: str, webpage: str, video_id: str, host: str, *, legacy_layout=False) -> bool:
     """Visible access decisions always outrank cached or stale media metadata."""
+    target = _redirect_target_evidence(final_url, video_id, host)
+    if target in ("redirect_foreign_origin", "redirect_unqualified_target"):
+        _raise_structured_extractor_error("Redirect target not qualified for the requested source",
+                                          phase="redirect_check", evidence_hint=target, video_id=video_id)
     inspector = _VisibleHtmlInspector()
     inspector.feed(webpage or "")
     inspector.close()
-    msg, phase, hint = _classify_pornhub_redirect_or_block(final_url, webpage, inspector)
+    msg, phase, hint = _classify_pornhub_redirect_or_block(
+        final_url, webpage, inspector, canonical_video=target == "matched",
+    )
     if hint != "redirect_missing_target":
         _raise_structured_extractor_error(msg, phase=phase, evidence_hint=hint, video_id=video_id)
     if inspector.has_locked_player:
         _raise_structured_extractor_error(
             "Video is locked", phase="metadata_missing", evidence_hint="login_redirect", video_id=video_id,
         )
-    return _is_matching_pornhub_video_url(final_url, video_id, host)
+    if target != "matched":
+        # Legacy layout probe may yield a non-video page; it is never used as media.
+        if legacy_layout and target in ("redirect_same_site_home", "redirect_missing_video_id", "redirect_noncanonical_route"):
+            return False
+        _raise_structured_extractor_error("Redirected away from the requested video page",
+                                          phase="redirect_check", evidence_hint=target, video_id=video_id)
+    return True
 
 
 def _classify_pornhub_redirect_or_block(
     final_url: str,
     webpage: str,
     inspector: _VisibleHtmlInspector | None = None,
+    *,
+    canonical_video: bool = False,
 ) -> tuple[str, str, str]:
     """Classify a redirected or blocked PornHub HTML page without leaking URLs or raw bodies."""
     if inspector is None:
@@ -1109,8 +1135,8 @@ def _classify_pornhub_redirect_or_block(
 
     if any(p.search(webpage or "") for p in _JS_CHALLENGE_PATTERNS) or any(
         tok in visible_low
-        for tok in ("verify you are human", "just a moment", "attention required", "checking your browser")
-    ):
+        for tok in ("verify you are human", "checking your browser")
+    ) or (not canonical_video and any(tok in visible_low for tok in ("just a moment", "attention required"))):
         return (
             "Protected by a JavaScript/anti-bot challenge",
             "page_fetch",
@@ -1120,11 +1146,11 @@ def _classify_pornhub_redirect_or_block(
     if any(tok in path for tok in _AGE_PATH_TOKENS) or any(
         tok in visible_low
         for tok in (
-            "age verification",
+            "age verification required",
             "verify your age",
             "confirm your age",
             "prove your age",
-            "age-verification",
+            "age-verification required",
         )
     ):
         return (
@@ -1257,11 +1283,7 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
 
         # A visible refusal or non-canonical target cannot be made public by
         # stale media metadata. Hidden template noise is ignored by the inspector.
-        if not _check_pornhub_page(final_url, webpage, video_id, host):
-            _raise_structured_extractor_error(
-                "Redirected away from the requested video page", phase="redirect_check",
-                evidence_hint="redirect_missing_target", video_id=video_id,
-            )
+        _check_pornhub_page(final_url, webpage, video_id, host)
         flashvars = _extract_flashvars_dict(webpage)
         link_url = flashvars.get("link_url")
         if link_url and (not isinstance(link_url, str) or not _is_matching_pornhub_video_url(
@@ -1269,7 +1291,7 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
         )):
             _raise_structured_extractor_error(
                 "Metadata does not identify the requested video", phase="metadata_missing",
-                evidence_hint="redirect_missing_target", video_id=video_id,
+                evidence_hint="metadata_identity_mismatch", video_id=video_id,
             )
 
         video_urls: list[tuple[str, int | None]] = []
@@ -1365,7 +1387,7 @@ class PornHubIE(_HardenedPornHubBaseMixin, _UpstreamPornHubIE):
                     impersonate=True,
                 )
                 tv_final = str(getattr(tv_urlh, "url", "") or "")
-                if _check_pornhub_page(tv_final, tv_page, video_id, host):
+                if _check_pornhub_page(tv_final, tv_page, video_id, host, legacy_layout=True):
                     tv_vars = extract_js_vars(tv_page, r"(var.+?mediastring.+?)</script>", default=None)
                     if isinstance(tv_vars, dict) and tv_vars.get("mediastring"):
                         add_video_url(tv_vars["mediastring"])

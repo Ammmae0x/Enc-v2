@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="440" viewBox="0 0 1000 440">
+ <rect width="1000" height="440" fill="#f8fafc"/>
+ <text x="28" y="39" font-family="sans-serif" font-size="24" font-weight="700" fill="#172554">Resolve-stage redirect diagnostics</text>
+ <text x="28" y="68" font-family="sans-serif" font-size="14" fill="#475569">Railway: four consecutive redirect_missing_target events; HTTP status unconfirmed</text>
+ <rect x="28" y="96" width="944" height="55" rx="10" fill="#e0e7ff"/>
+ <text x="47" y="120" font-family="sans-serif" font-size="16" font-weight="700" fill="#3730a3">Classify the response's actual destination against the requested video identity</text>
+ <text x="47" y="139" font-family="sans-serif" font-size="13" fill="#4338ca">No destination URL, path, identifier, cookie, or response body emitted.</text>
+ <g font-family="sans-serif" font-size="14" fill="#334155">
+  <rect x="28" y="179" width="300" height="80" rx="9" fill="#fff" stroke="#cbd5e1"/>
+  <text x="44" y="203" font-weight="700" fill="#0f172a">Homepage / missing identifier</text><text x="44" y="225" font-size="12.5">redirect_same_site_home</text><text x="44" y="244" font-size="12.5">redirect_missing_video_id</text>
+  <rect x="350" y="179" width="300" height="80" rx="9" fill="#fff" stroke="#cbd5e1"/>
+  <text x="366" y="203" font-weight="700" fill="#0f172a">Wrong video / other route</text><text x="366" y="225" font-size="12.5">redirect_wrong_video_identity</text><text x="366" y="244" font-size="12.5">redirect_noncanonical_route</text>
+  <rect x="672" y="179" width="300" height="80" rx="9" fill="#fff" stroke="#cbd5e1"/>
+  <text x="688" y="203" font-weight="700" fill="#0f172a">Foreign / unqualified target</text><text x="688" y="225" font-size="12.5">redirect_foreign_origin</text><text x="688" y="244" font-size="12.5">redirect_unqualified_target</text>
+ </g>
+ <rect x="28" y="285" width="944" height="60" rx="10" fill="#fef3c7"/>
+ <text x="46" y="309" font-family="sans-serif" font-size="15" font-weight="700" fill="#92400e">All nonmatching targets remain Source Review. Visible policy denials remain fail-closed.</text>
+ <text x="46" y="331" font-family="sans-serif" font-size="13" fill="#92400e">No automatic replay, alternative access route, or assumption that the source requires login.</text>
+ <rect x="28" y="363" width="944" height="52" rx="10" fill="#dcfce7"/>
+ <text x="46" y="385" font-family="sans-serif" font-size="15" font-weight="700" fill="#166534">Offline controls: six distinct redirect fixtures + a legitimate footer/title control</text>
+ <text x="46" y="403" font-family="sans-serif" font-size="13" fill="#166534">The next live diagnostic identifies the actual subtype; current origin-specific cause is still unknown.</text>
+</svg>

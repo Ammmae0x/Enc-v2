@@ -281,7 +281,8 @@ async def test_watchdog_requires_owner_or_submitter(monkeypatch, actor, allowed)
     enc = SimpleNamespace(
         process=SimpleNamespace(returncode=None),
         user_id=SUBMITTER,
-        _attempt_nonce="attempt",
+        is_stall_notice_active=Mock(return_value=True),
+        claim_stall_notice=AsyncMock(return_value=True),
         handle_stall_action=AsyncMock(return_value="Skipped"),
     )
     edit = AsyncMock()

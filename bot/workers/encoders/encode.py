@@ -6,6 +6,7 @@ import re
 import shutil
 import signal
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -254,6 +255,8 @@ class Encoder:
         self._stall_action: str | None = None
         self._stall_snooze_until: float = 0.0
         self._stall_alert_sent: bool = False
+        self._stall_alert_nonce: str | None = None
+        self._stall_lock = threading.Lock()
         self._stall_alert_msg: Any = None
         self._stall_detected_since: float | None = None
         self._last_stall_sample: tuple[float, int, float] | None = None
@@ -345,6 +348,7 @@ class Encoder:
         self._paused_total_s = 0.0
         self._pause_started_at = None
         self._is_paused = False
+        self._reset_stall_notice()
         self._last_output_time = self._start_time
         register_encoder(self.enc_id, self)
         if self.log_enc_id:
@@ -534,6 +538,7 @@ class Encoder:
         if not self._signal_process_tree(suspend=True):
             return False
         self._is_paused = True
+        self._reset_stall_notice()
         self._paused_by_window = False
         self._paused_by_disk = False
         self._window_override = False
@@ -559,6 +564,7 @@ class Encoder:
             self._paused_total_s += max(0.0, time.monotonic() - self._pause_started_at)
         self._pause_started_at = None
         self._is_paused = False
+        self._reset_stall_notice()
         self._paused_by_window = False
         self._paused_by_disk = False
         self._low_disk_paused = False
@@ -645,6 +651,7 @@ class Encoder:
         *,
         stall_timeout_s: float | None = None,
         cpu_seconds: float | None = None,
+        allow_new_alert: bool = True,
     ) -> bool:
         """Return True once if active FFmpeg makes zero output/CPU progress for stall_timeout_s."""
         timeout = float(
@@ -652,16 +659,13 @@ class Encoder:
             if stall_timeout_s is not None
             else getattr(_bot, "stall_timeout_sec", getattr(conf, "STALL_TIMEOUT_SEC", 300))
         )
-        if timeout <= 0 or self.is_cancelled or not self.process or getattr(self.process, "returncode", None) is not None:
-            return False
-        if self._is_paused:
-            self._stall_detected_since = None
-            self._last_stall_sample = None
+        if timeout <= 0 or not self._stall_process_active():
+            self._reset_stall_notice()
             return False
 
         now = time.monotonic() if now_mono is None else float(now_mono)
         if now < self._stall_snooze_until or self._get_active_elapsed_seconds() < self._stall_warmup_s:
-            self._stall_detected_since = None
+            self._reset_stall_notice()
             return False
 
         out_bytes = max(self._get_output_file_bytes(), int(self._progress_state.total_size or 0))
@@ -675,27 +679,69 @@ class Encoder:
             out_bytes,
             round(cpu_val, 2),
         )
-        prev = self._last_stall_sample
-        if prev is None or sample[0] > prev[0] or sample[1] > prev[1] or (sample[2] - prev[2]) >= 0.25:
-            self._last_stall_sample = sample
+        # Only short state transitions hold this lock. CPU/disk sampling above
+        # remains off-loop in the watchdog. A Telegram callback can claim the
+        # alert while the watchdog thread is checking for recovery.
+        with self._stall_lock:
+            if not self._stall_process_active() or now < self._stall_snooze_until:
+                return False
+            prev = self._last_stall_sample
+            if prev is None or sample[0] > prev[0] or sample[1] > prev[1] or (sample[2] - prev[2]) >= 0.25:
+                self._last_stall_sample = sample
+                self._stall_detected_since = None
+                self._stall_alert_sent = False
+                self._stall_alert_nonce = None
+                return False
+
+            if self._stall_detected_since is None:
+                self._stall_detected_since = now
+                return False
+
+            if allow_new_alert and (now - self._stall_detected_since) >= timeout and not self._stall_alert_sent:
+                self._stall_alert_sent = True
+                # A new stall within the SAME attempt must not reuse buttons
+                # from a recovered stall. Legacy attempt-only tokens expire.
+                self._stall_alert_nonce = self._attempt_nonce + uuid.uuid4().hex[:12]
+                return True
+            return False
+
+    def _stall_process_active(self) -> bool:
+        return bool(not self.is_cancelled and not self._is_paused and self.process
+                    and getattr(self.process, "returncode", None) is None)
+
+    def _reset_stall_notice(self) -> None:
+        with self._stall_lock:
             self._stall_detected_since = None
             self._stall_alert_sent = False
-            return False
+            self._stall_alert_nonce = None
+            self._last_stall_sample = None
 
-        if self._stall_detected_since is None:
-            self._stall_detected_since = now
-            return False
+    def is_stall_notice_active(self, nonce: str | None) -> bool:
+        with self._stall_lock:
+            return bool(nonce and nonce == self._stall_alert_nonce
+                        and self._stall_alert_sent and self._stall_process_active())
 
-        if (now - self._stall_detected_since) >= timeout and not self._stall_alert_sent:
-            self._stall_alert_sent = True
+    async def claim_stall_notice(self, nonce: str | None) -> bool:
+        """Refresh evidence and consume an alert once, before acting on it."""
+        if not self.is_stall_notice_active(nonce):
+            return False
+        # Recovery can occur between watchdog ticks or while Telegram edits
+        # the card. Do not kill a now-progressing process based on stale data.
+        await asyncio.to_thread(self._check_stall, allow_new_alert=False)
+        with self._stall_lock:
+            if not (nonce and nonce == self._stall_alert_nonce
+                    and self._stall_alert_sent and self._stall_process_active()):
+                return False
+            self._stall_alert_nonce = None
             return True
-        return False
 
     def snooze_stall_watchdog(self, seconds: float = 600.0) -> None:
-        self._stall_snooze_until = time.monotonic() + max(60.0, float(seconds))
-        self._stall_detected_since = None
-        self._stall_alert_sent = False
-        self._last_stall_sample = None
+        with self._stall_lock:
+            self._stall_snooze_until = time.monotonic() + max(60.0, float(seconds))
+            self._stall_detected_since = None
+            self._stall_alert_sent = False
+            self._stall_alert_nonce = None
+            self._last_stall_sample = None
 
     async def handle_stall_action(self, action: str, canceller: Any = None) -> str:
         act = str(action or "").strip().lower()
@@ -732,7 +778,10 @@ class Encoder:
             f"• <b>Processed:</b> <code>{stdr(proc_s)}</code> | <b>Active Elapsed:</b> <code>{stdr(int(self._get_active_elapsed_seconds()))}</code>\n\n"
             f"<i>Choose an action below (or Wait 10m if a slow filter is warming up).</i>"
         )
-        cb_tok = f"{self.compact_id}:{self._attempt_nonce}"
+        nonce = self._stall_alert_nonce
+        if not self.is_stall_notice_active(nonce):
+            return
+        cb_tok = f"{self.compact_id}:{nonce}"
         buttons = [
             [
                 ui_button("🔁 Kill & Retry", data=f"stl_r_{cb_tok}", style="primary"),
@@ -853,8 +902,7 @@ class Encoder:
                 if not self._start_time and self._monotonic_start is None:
                     continue
                 if self._is_paused:
-                    self._stall_detected_since = None
-                    self._last_stall_sample = None
+                    self._reset_stall_notice()
                     continue
                 if await self._check_disk_space_once():
                     continue

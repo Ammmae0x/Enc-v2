@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="466" viewBox="0 0 960 466" role="img" aria-labelledby="title desc">
+  <title id="title">Recovering an encoder invalidates old watchdog buttons</title>
+  <desc id="desc">Controlled callback tests reproduced four unsafe cases: a recovered stall could be killed, a later stall had identical controls, duplicate taps called termination twice, and recovery during a Telegram callback did not prevent termination. The repaired lifecycle validates a distinct alert token and fresh progress before a one-time claim.</desc>
+  <rect width="960" height="466" rx="16" fill="#101827"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="36" y="47" fill="#f1f5f9" font-size="25" font-weight="700">Watchdog controls must expire when a stall recovers</text>
+    <text x="36" y="76" fill="#a6b4c8" font-size="15">Controlled real callback / Encoder test · process termination mocked · no live job touched</text>
+    <rect x="36" y="100" width="888" height="116" rx="10" fill="#302331"/>
+    <text x="54" y="128" fill="#fda4af" font-size="15" font-weight="700">BEFORE · attempt token reused</text>
+    <g fill="#f1f5f9" font-size="15" text-anchor="middle">
+      <text x="154" y="163">Stall A</text><text x="154" y="186" fill="#cbd5e1">Notice: attempt</text>
+      <text x="374" y="163">CPU advances</text><text x="374" y="186" fill="#cbd5e1">Healthy encode</text>
+      <text x="594" y="163">Old button tapped</text><text x="594" y="186" fill="#cbd5e1">Token still valid</text>
+      <text x="814" y="163" fill="#fda4af" font-weight="700">Kill requested</text><text x="814" y="186" fill="#cbd5e1">False action</text>
+    </g>
+    <g stroke="#9d7182" stroke-width="2" fill="none"><path d="M230 172h60l-8 -5m8 5l-8 5"/><path d="M450 172h60l-8 -5m8 5l-8 5"/><path d="M670 172h60l-8 -5m8 5l-8 5"/></g>
+    <rect x="36" y="234" width="888" height="116" rx="10" fill="#17343b"/>
+    <text x="54" y="262" fill="#86efac" font-size="15" font-weight="700">AFTER · one token per confirmed stall</text>
+    <g fill="#f1f5f9" font-size="15" text-anchor="middle">
+      <text x="154" y="297">Stall A</text><text x="154" y="320" fill="#cbd5e1">Notice: token A</text>
+      <text x="374" y="297">CPU advances</text><text x="374" y="320" fill="#cbd5e1">Token A revoked</text>
+      <text x="594" y="297">Old button tapped</text><text x="594" y="320" fill="#cbd5e1">Fresh validation fails</text>
+      <text x="814" y="297" fill="#86efac" font-weight="700">No kill</text><text x="814" y="320" fill="#cbd5e1">Encode continues</text>
+    </g>
+    <g stroke="#5f9b91" stroke-width="2" fill="none"><path d="M230 306h60l-8 -5m8 5l-8 5"/><path d="M450 306h60l-8 -5m8 5l-8 5"/><path d="M670 306h60l-8 -5m8 5l-8 5"/></g>
+    <text x="36" y="389" fill="#7dd3fc" font-size="16" font-weight="600">4 failures / 1 control before → 5 / 5 pass after; additional lifecycle controls pass.</text>
+    <text x="36" y="422" fill="#a6b4c8" font-size="14">Current still-stalled notices remain usable once; stale, duplicate, paused and legacy notices are refused.</text>
+  </g>
+</svg>

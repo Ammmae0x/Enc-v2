@@ -938,10 +938,11 @@ async def get_stream_duration(file):
     if getattr(enshell, "__module__", None) == __name__:
         try:
             from bot.utils.media_profile import probe_media_profile
+            from bot.utils.media_timing import elapsed_container_duration
 
             prof = await probe_media_profile(str(file))
             if isinstance(prof, dict):
-                p_dur = _parse_positive_float(prof.get("duration"))
+                p_dur = elapsed_container_duration(prof)
                 if p_dur > 0:
                     return round(p_dur)
         except Exception:
@@ -987,10 +988,11 @@ async def get_video_metadata(file, *, precise_duration: bool = False, video_trac
     if getattr(enshell, "__module__", None) == __name__:
         try:
             from bot.utils.media_profile import probe_media_profile, visual_track_duration
+            from bot.utils.media_timing import elapsed_container_duration
 
             prof = await probe_media_profile(str(file))
             if isinstance(prof, dict):
-                p_dur = visual_track_duration(prof) if video_track_only else _parse_positive_float(prof.get("duration"))
+                p_dur = visual_track_duration(prof) if video_track_only else elapsed_container_duration(prof)
                 p_w = int(_parse_positive_float(prof.get("width")))
                 p_h = int(_parse_positive_float(prof.get("height")))
                 if p_dur > 0 or p_w > 0 or p_h > 0:
